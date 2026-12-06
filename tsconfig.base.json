@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "incremental": true,
+    "baseUrl": ".",
+    "types": ["node"],
+    "paths": {
+      "@enterprise/shared-types": ["packages/shared-types/src"],
+      "@enterprise/shared-utils": ["packages/shared-utils/src"],
+      "@enterprise/shared-config": ["packages/shared-config/src"],
+      "@enterprise/shared-db": ["packages/shared-db/src"],
+      "@enterprise/api-contracts": ["packages/api-contracts/src"]
+    }
+  }
+}

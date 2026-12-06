@@ -1,0 +1,320 @@
+{
+  "generatedAt": "2026-12-06T20:58:24.536Z",
+  "results": [
+    {
+      "component": "root package.json + pnpm-workspace.yaml",
+      "status": "PASS",
+      "method": "fs check",
+      "exitCode": 0,
+      "evidence": "Valid"
+    },
+    {
+      "component": "customer-app build",
+      "status": "FAIL",
+      "method": "pnpm --filter customer-app build",
+      "exitCode": 1,
+      "evidence": "> customer-app@0.1.0 build C:\\ENTERPRISE-PLATFORM\\apps\\customer-app\n> next build\n\n  ▲ Next.js 14.2.15\n\n   Creating an optimized production build ...\n ✓ Compiled successfully\n   Linting and checking validity of types ...\n   Collecting page data ...\n   Generating static pages (0/5) ...\n   Generating static pages (1/5) \r\n   Generating static pages (2/5) \r\n   Generating static pages (3/5) \r\n ✓ Generating static pages (5/5)\n   Finalizing page optimization ...\n   Collecting build traces ...\n\nspawnSync C:\\WINDOWS\\system32\\cmd.exe ETIMEDOUT"
+    },
+    {
+      "component": "company-erp build",
+      "status": "PASS",
+      "method": "pnpm --filter company-erp build",
+      "exitCode": 0,
+      "evidence": "> company-erp@0.1.0 build C:\\ENTERPRISE-PLATFORM\\apps\\company-erp\n> next build\n\n  ▲ Next.js 14.2.15\n\n   Creating an optimized production build ...\n ✓ Compiled successfully\n   Linting and checking validity of types ...\n   Collecting page data ...\n   Generating static pages (0/5) ...\n   Generating static pages (1/5) \r\n   Generating static pages (2/5) \r\n   Generating static pages (3/5) \r\n ✓ Generating static pages (5/5)\n   Finalizing page optimization ...\n   Collecting build traces ...\n\nRoute (app)                              Size     First Load JS\n┌ ○ /                                    5.26 kB        92.3 kB\n└ ○ /_not-found                          872 B            88 kB\n+ First Load JS shared by all            87.1 kB\n  ├ chunks/796-22610ba7c4bd2ef5.js       31.6 kB\n  ├ chunks/b4553ad9-8ca61f7fe4dfe2ba.js  53.6 kB\n  └ other shared chunks (total)          1.86 kB\n\n\n○  (Static)  prerendered as static content"
+    },
+    {
+      "component": "field-operations build",
+      "status": "PASS",
+      "method": "pnpm --filter field-operations build",
+      "exitCode": 0,
+      "evidence": "> field-operations@0.1.0 build C:\\ENTERPRISE-PLATFORM\\apps\\field-operations\n> next build\n\n  ▲ Next.js 14.2.15\n\n   Creating an optimized production build ...\n ✓ Compiled successfully\n   Linting and checking validity of types ...\n   Collecting page data ...\n   Generating static pages (0/5) ...\n   Generating static pages (1/5) \r\n   Generating static pages (2/5) \r\n   Generating static pages (3/5) \r\n ✓ Generating static pages (5/5)\n   Finalizing page optimization ...\n   Collecting build traces ...\n\nRoute (app)                              Size     First Load JS\n┌ ○ /                                    5.26 kB        92.3 kB\n└ ○ /_not-found                          872 B            88 kB\n+ First Load JS shared by all            87.1 kB\n  ├ chunks/796-22610ba7c4bd2ef5.js       31.6 kB\n  ├ chunks/b4553ad9-8ca61f7fe4dfe2ba.js  53.6 kB\n  └ other shared chunks (total)          1.86 kB\n\n\n○  (Static)  prerendered as static content"
+    },
+    {
+      "component": "shared-types build",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/shared-types build",
+      "exitCode": 0,
+      "evidence": "> @enterprise/shared-types@0.1.0 build C:\\ENTERPRISE-PLATFORM\\packages\\shared-types\n> tsc -p tsconfig.json"
+    },
+    {
+      "component": "shared-types typecheck",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/shared-types typecheck",
+      "exitCode": 0,
+      "evidence": "> @enterprise/shared-types@0.1.0 typecheck C:\\ENTERPRISE-PLATFORM\\packages\\shared-types\n> tsc --noEmit"
+    },
+    {
+      "component": "shared-config build",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/shared-config build",
+      "exitCode": 0,
+      "evidence": "> @enterprise/shared-config@0.1.0 build C:\\ENTERPRISE-PLATFORM\\packages\\shared-config\n> tsc -p tsconfig.json"
+    },
+    {
+      "component": "shared-config typecheck",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/shared-config typecheck",
+      "exitCode": 0,
+      "evidence": "> @enterprise/shared-config@0.1.0 typecheck C:\\ENTERPRISE-PLATFORM\\packages\\shared-config\n> tsc --noEmit -p tsconfig.json"
+    },
+    {
+      "component": "shared-utils build",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/shared-utils build",
+      "exitCode": 0,
+      "evidence": "> @enterprise/shared-utils@0.1.0 build C:\\ENTERPRISE-PLATFORM\\packages\\shared-utils\n> tsc -p tsconfig.json"
+    },
+    {
+      "component": "shared-utils typecheck",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/shared-utils typecheck",
+      "exitCode": 0,
+      "evidence": "> @enterprise/shared-utils@0.1.0 typecheck C:\\ENTERPRISE-PLATFORM\\packages\\shared-utils\n> tsc --noEmit -p tsconfig.json"
+    },
+    {
+      "component": "shared-db build",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/shared-db build",
+      "exitCode": 0,
+      "evidence": "> @enterprise/shared-db@0.1.0 build C:\\ENTERPRISE-PLATFORM\\packages\\shared-db\n> tsc -p tsconfig.json"
+    },
+    {
+      "component": "shared-db typecheck",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/shared-db typecheck",
+      "exitCode": 0,
+      "evidence": "> @enterprise/shared-db@0.1.0 typecheck C:\\ENTERPRISE-PLATFORM\\packages\\shared-db\n> tsc --noEmit -p tsconfig.json"
+    },
+    {
+      "component": "api-gateway build",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/api-gateway build",
+      "exitCode": 0,
+      "evidence": "> @enterprise/api-gateway@0.1.0 build C:\\ENTERPRISE-PLATFORM\\services\\api-gateway\n> tsc -p tsconfig.json"
+    },
+    {
+      "component": "api-gateway typecheck",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/api-gateway typecheck",
+      "exitCode": 0,
+      "evidence": "> @enterprise/api-gateway@0.1.0 typecheck C:\\ENTERPRISE-PLATFORM\\services\\api-gateway\n> tsc --noEmit -p tsconfig.json"
+    },
+    {
+      "component": "auth-service build",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/auth-service build",
+      "exitCode": 0,
+      "evidence": "> @enterprise/auth-service@0.1.0 build C:\\ENTERPRISE-PLATFORM\\services\\auth-service\n> tsc -p tsconfig.json"
+    },
+    {
+      "component": "auth-service typecheck",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/auth-service typecheck",
+      "exitCode": 0,
+      "evidence": "> @enterprise/auth-service@0.1.0 typecheck C:\\ENTERPRISE-PLATFORM\\services\\auth-service\n> tsc --noEmit -p tsconfig.json"
+    },
+    {
+      "component": "core-service build",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/core-service build",
+      "exitCode": 0,
+      "evidence": "> @enterprise/core-service@0.1.0 build C:\\ENTERPRISE-PLATFORM\\services\\core-service\n> tsc -p tsconfig.json"
+    },
+    {
+      "component": "core-service typecheck",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/core-service typecheck",
+      "exitCode": 0,
+      "evidence": "> @enterprise/core-service@0.1.0 typecheck C:\\ENTERPRISE-PLATFORM\\services\\core-service\n> tsc --noEmit -p tsconfig.json"
+    },
+    {
+      "component": "document-service build",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/document-service build",
+      "exitCode": 0,
+      "evidence": "> @enterprise/document-service@0.1.0 build C:\\ENTERPRISE-PLATFORM\\services\\document-service\n> tsc -p tsconfig.json"
+    },
+    {
+      "component": "document-service typecheck",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/document-service typecheck",
+      "exitCode": 0,
+      "evidence": "> @enterprise/document-service@0.1.0 typecheck C:\\ENTERPRISE-PLATFORM\\services\\document-service\n> tsc --noEmit -p tsconfig.json"
+    },
+    {
+      "component": "notification-service build",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/notification-service build",
+      "exitCode": 0,
+      "evidence": "> @enterprise/notification-service@0.1.0 build C:\\ENTERPRISE-PLATFORM\\services\\notification-service\n> tsc -p tsconfig.json"
+    },
+    {
+      "component": "notification-service typecheck",
+      "status": "PASS",
+      "method": "pnpm --filter @enterprise/notification-service typecheck",
+      "exitCode": 0,
+      "evidence": "> @enterprise/notification-service@0.1.0 typecheck C:\\ENTERPRISE-PLATFORM\\services\\notification-service\n> tsc --noEmit -p tsconfig.json"
+    },
+    {
+      "component": "docker compose config",
+      "status": "PASS",
+      "method": "docker compose config",
+      "exitCode": 0,
+      "evidence": "name: docker\nservices:\n  api-gateway:\n    environment:\n      PORT: \"3001\"\n      SERVICE_NAME: api-gateway\n    networks:\n      default: null\n    build:\n      context: C:\\ENTERPRISE-PLATFORM\\services\\api-gateway\n      dockerfile: Dockerfile\n    depends_on:\n      postgres:\n        condition: service_healthy\n        required: true\n      redis:\n        condition: service_healthy\n        required: true\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - node -e \"fetch(\\\"http://localhost:3001/health\\\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"\n      timeout: 5s\n      interval: 10s\n      retries: 5\n    ports:\n      - mode: ingress\n        target: 3001\n        published: \"3001\"\n        protocol: tcp\n  auth-service:\n    environment:\n      PORT: \"4001\"\n      SERVICE_NAME: auth-service\n    networks:\n      default: null\n    build:\n      context: C:\\ENTERPRISE-PLATFORM\\services\\auth-service\n      dockerfile: Dockerfile\n    depends_on:\n      postgres:\n        condition: service_healthy\n        required: true\n      redis:\n        condition: service_healthy\n        required: true\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - node -e \"fetch(\\\"http://localhost:4001/health\\\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"\n      timeout: 5s\n      interval: 10s\n      retries: 5\n    ports:\n      - mode: ingress\n        target: 4001\n        published: \"4001\"\n        protocol: tcp\n  core-service:\n    environment:\n      PORT: \"4002\"\n      SERVICE_NAME: core-service\n    networks:\n      default: null\n    build:\n      context: C:\\ENTERPRISE-PLATFORM\\services\\core-service\n      dockerfile: Dockerfile\n    depends_on:\n      postgres:\n        condition: service_healthy\n        required: true\n      redis:\n        condition: service_healthy\n        required: true\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - node -e \"fetch(\\\"http://localhost:4002/health\\\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"\n      timeout: 5s\n      interval: 10s\n      retries: 5\n    ports:\n      - mode: ingress\n        target: 4002\n        published: \"4002\"\n        protocol: tcp\n  document-service:\n    environment:\n      PORT: \"4004\"\n      SERVICE_NAME: document-service\n    networks:\n      default: null\n    build:\n      context: C:\\ENTERPRISE-PLATFORM\\services\\document-service\n      dockerfile: Dockerfile\n    depends_on:\n      minio:\n        condition: service_healthy\n        required: true\n      postgres:\n        condition: service_healthy\n        required: true\n      redis:\n        condition: service_healthy\n        required: true\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - node -e \"fetch(\\\"http://localhost:4004/health\\\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"\n      timeout: 5s\n      interval: 10s\n      retries: 5\n    ports:\n      - mode: ingress\n        target: 4004\n        published: \"4004\"\n        protocol: tcp\n  minio:\n    command:\n      - server\n      - /data\n      - --console-address\n      - :9001\n    environment:\n      MINIO_ROOT_PASSWORD: minioadmin\n      MINIO_ROOT_USER: minioadmin\n    image: elestio/minio:latest\n    networks:\n      default: null\n    volumes:\n      - type: volume\n        source: miniodata\n        target: /data\n        volume: {}\n    healthcheck:\n      test:\n        - CMD\n        - curl\n        - -f\n        - http://localhost:9000/minio/health/live\n      timeout: 5s\n      interval: 10s\n      retries: 5\n    ports:\n      - mode: ingress\n        target: 9000\n        published: \"9000\"\n        protocol: tcp\n      - mode: ingress\n        target: 9001\n        published: \"9001\"\n        protocol: tcp\n  notification-service:\n    environment:\n      PORT: \"4005\"\n      SERVICE_NAME: notification-service\n    networks:\n      default: null\n    build:\n      context: C:\\ENTERPRISE-PLATFORM\\services\\notification-service\n      dockerfile: Dockerfile\n    depends_on:\n      postgres:\n        condition: service_healthy\n        required: true\n      redis:\n        condition: service_healthy\n        required: true\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - node -e \"fetch(\\\"http://localhost:4005/health\\\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"\n      timeout: 5s\n      interval: 10s\n      retries: 5\n    ports:\n      - mode: ingress\n        target: 4005\n        published: \"4005\"\n        protocol: tcp\n  postgres:\n    environment:\n      POSTGRES_DB: enterprise\n      POSTGRES_PASSWORD: enterprise\n      POSTGRES_USER: enterprise\n    image: postgres:16-alpine\n    networks:\n      default: null\n    volumes:\n      - type: volume\n        source: pgdata\n        target: /var/lib/postgresql/data\n        volume: {}\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - pg_isready -U enterprise -d enterprise\n      timeout: 5s\n      interval: 10s\n      retries: 5\n    ports:\n      - mode: ingress\n        target: 5432\n        published: \"5432\"\n        protocol: tcp\n  redis:\n    image: redis:7-alpine\n    networks:\n      default: null\n    volumes:\n      - type: volume\n        source: redisdata\n        target: /data\n        volume: {}\n    healthcheck:\n      test:\n        - CMD\n        - redis-cli\n        - ping\n      timeout: 5s\n      interval: 10s\n      retries: 5\n    ports:\n      - mode: ingress\n        target: 6379\n        published: \"6379\"\n        protocol: tcp\nnetworks:\n  default:\n    name: docker_default\nvolumes:\n  miniodata:\n    name: docker_miniodata\n  pgdata:\n    name: docker_pgdata\n  redisdata:\n    name: docker_redisdata"
+    },
+    {
+      "component": "docker postgres",
+      "status": "PASS",
+      "method": "docker ps",
+      "exitCode": 0,
+      "evidence": "State=running Health=healthy Status=Up 2 hours (healthy)"
+    },
+    {
+      "component": "docker redis",
+      "status": "PASS",
+      "method": "docker ps",
+      "exitCode": 0,
+      "evidence": "State=running Health=healthy Status=Up 2 hours (healthy)"
+    },
+    {
+      "component": "docker minio",
+      "status": "PASS",
+      "method": "docker ps",
+      "exitCode": 0,
+      "evidence": "State=running Health=healthy Status=Up 2 hours (healthy)"
+    },
+    {
+      "component": "docker api-gateway",
+      "status": "PASS",
+      "method": "docker ps",
+      "exitCode": 0,
+      "evidence": "State=running Health=healthy Status=Up 15 minutes (healthy)"
+    },
+    {
+      "component": "docker auth-service",
+      "status": "PASS",
+      "method": "docker ps",
+      "exitCode": 0,
+      "evidence": "State=running Health=healthy Status=Up 15 minutes (healthy)"
+    },
+    {
+      "component": "docker core-service",
+      "status": "PASS",
+      "method": "docker ps",
+      "exitCode": 0,
+      "evidence": "State=running Health=healthy Status=Up 15 minutes (healthy)"
+    },
+    {
+      "component": "docker document-service",
+      "status": "PASS",
+      "method": "docker ps",
+      "exitCode": 0,
+      "evidence": "State=running Health=healthy Status=Up 16 minutes (healthy)"
+    },
+    {
+      "component": "docker notification-service",
+      "status": "PASS",
+      "method": "docker ps",
+      "exitCode": 0,
+      "evidence": "State=running Health=healthy Status=Up 16 minutes (healthy)"
+    },
+    {
+      "component": "api-gateway /health",
+      "status": "PASS",
+      "method": "HTTP GET http://localhost:3001/health",
+      "exitCode": 200,
+      "evidence": "HTTP 200\n{\"status\":\"ok\",\"service\":\"api-gateway\",\"timestamp\":\"2026-12-06T20:58:07.562Z\"}"
+    },
+    {
+      "component": "auth-service /health",
+      "status": "PASS",
+      "method": "HTTP GET http://localhost:4001/health",
+      "exitCode": 200,
+      "evidence": "HTTP 200\n{\"status\":\"ok\",\"service\":\"auth-service\",\"timestamp\":\"2026-12-06T20:58:07.745Z\"}"
+    },
+    {
+      "component": "core-service /health",
+      "status": "PASS",
+      "method": "HTTP GET http://localhost:4002/health",
+      "exitCode": 200,
+      "evidence": "HTTP 200\n{\"status\":\"ok\",\"service\":\"core-service\",\"timestamp\":\"2026-12-06T20:58:07.962Z\"}"
+    },
+    {
+      "component": "document-service /health",
+      "status": "PASS",
+      "method": "HTTP GET http://localhost:4004/health",
+      "exitCode": 200,
+      "evidence": "HTTP 200\n{\"status\":\"ok\",\"service\":\"document-service\",\"timestamp\":\"2026-12-06T20:58:08.215Z\"}"
+    },
+    {
+      "component": "notification-service /health",
+      "status": "PASS",
+      "method": "HTTP GET http://localhost:4005/health",
+      "exitCode": 200,
+      "evidence": "HTTP 200\n{\"status\":\"ok\",\"service\":\"notification-service\",\"timestamp\":\"2026-12-06T20:58:08.301Z\"}"
+    },
+    {
+      "component": "postgres connectivity",
+      "status": "PASS",
+      "method": "docker exec",
+      "exitCode": 0,
+      "evidence": "/run/postgresql:5432 - accepting connections"
+    },
+    {
+      "component": "redis connectivity",
+      "status": "PASS",
+      "method": "docker exec",
+      "exitCode": 0,
+      "evidence": "PONG"
+    },
+    {
+      "component": "minio health",
+      "status": "FAIL",
+      "method": "HTTP GET http://localhost:9000/minio/health/live",
+      "exitCode": 200,
+      "evidence": "Non-JSON response:"
+    },
+    {
+      "component": "pnpm build (monorepo)",
+      "status": "PASS",
+      "method": "pnpm build",
+      "exitCode": 0,
+      "evidence": "> enterprise-platform@0.1.0 build C:\\ENTERPRISE-PLATFORM\n> turbo run build\n\n\n   • turbo 2.11.14\n   • Packages in scope: @enterprise/api-gateway, @enterprise/auth-service, @enterprise/core-service, @enterprise/document-service, @enterprise/notification-service, @enterprise/shared-config, @enterprise/shared-db, @enterprise/shared-types, @enterprise/shared-utils, company-erp, customer-app, field-operations\n   • Running build in 12 packages\n   • Remote caching disabled\n\n@enterprise/api-gateway:build: cache hit, replaying logs 09cbd35a280877a8\n@enterprise/shared-config:build: cache hit, replaying logs 98fc3f512744b730\n@enterprise/api-gateway:build: \n@enterprise/api-gateway:build: > @enterprise/api-gateway@0.1.0 build C:\\ENTERPRISE-PLATFORM\\services\\api-gateway\n@enterprise/api-gateway:build: > tsc -p tsconfig.json\n@enterprise/api-gateway:build: \n@enterprise/shared-utils:build: cache hit, replaying logs ea6ee60c40022670\n@enterprise/shared-utils:build: \n@enterprise/shared-utils:build: > @enterprise/shared-utils@0.1.0 build C:\\ENTERPRISE-PLATFORM\\packages\\shared-utils\n@enterprise/shared-utils:build: > tsc -p tsconfig.json\n@enterprise/shared-utils:build: \n@enterprise/shared-config:build: \n@enterprise/shared-config:build: > @enterprise/shared-config@0.1.0 build C:\\ENTERPRISE-PLATFORM\\packages\\shared-config\n@enterprise/shared-config:build: > tsc -p tsconfig.json\n@enterprise/shared-config:build: \n@enterprise/notification-service:build: cache hit, replaying logs a5c92a414576c504\n@enterprise/notification-service:build: \n@enterprise/notification-service:build: > @enterprise/notification-service@0.1.0 build C:\\ENTERPRISE-PLATFORM\\services\\notification-service\n@enterprise/notification-service:build: > tsc -p tsconfig.json\n@enterprise/notification-service:build: \n@enterprise/shared-db:build: cache hit, replaying logs 50cb89e8bac289b9\n@enterprise/shared-db:build: \n@enterprise/shared-db:build: > @enterprise/shared-db@0.1.0 build C:\\ENTERPRISE-PLATFORM\\packages\\shared-db\n@enterprise/shared-db:build: > tsc -p tsconfig.json\n@enterprise/shared-db:build: \n@enterprise/document-service:build: cache hit, replaying logs c568ca4dba7646fc\n@enterprise/document-service:build: \n@enterprise/document-service:build: > @enterprise/document-service@0.1.0 build C:\\ENTERPRISE-PLATFORM\\services\\document-service\n@enterprise/document-service:build: > tsc -p tsconfig.json\n@enterprise/document-service:build: \n@enterprise/core-service:build: cache hit, replaying logs 4d9bc10be4eedd0d\n@enterprise/core-service:build: \n@enterprise/core-service:build: > @enterprise/core-service@0.1.0 build C:\\ENTERPRISE-PLATFORM\\services\\core-service\n@enterprise/core-service:build: > tsc -p tsconfig.json\n@enterprise/core-service:build: \ncustomer-app:build: cache hit, replaying logs f4553695f93e0304\ncustomer-app:build: \ncustomer-app:build: > customer-app@0.1.0 build C:\\ENTERPRISE-PLATFORM\\apps\\customer-app\ncustomer-app:build: > next build\ncustomer-app:build: \ncustomer-app:build:   ▲ Next.js 14.2.15\ncustomer-app:build: \ncustomer-app:build:    Creating an optimized production build ...\ncustomer-app:build:  ✓ Compiled successfully\ncustomer-app:build:    Linting and checking validity of types ...\ncustomer-app:build:    Collecting page data ...\ncustomer-app:build:    Generating static pages (0/5) ...\ncustomer-app:build:    Generating static pages (1/5) \r\ncustomer-app:build:    Generating static pages (2/5) \r\ncustomer-app:build:    Generating static pages (3/5) \r\ncustomer-app:build:  ✓ Generating static pages (5/5)\ncustomer-app:build:    Finalizing page optimization ...\ncustomer-app:build:    Collecting build traces ...\ncustomer-app:build: \ncustomer-app:build: Route (app)                              Size     First Load JS\ncustomer-app:build: ┌ ○ /                                    5.26 kB        92.3 kB\ncustomer-app:build: └ ○ /_not-found                          872 B            88 kB\ncustomer-app:build: + First Load JS shared by all            87.1 kB\ncustomer-app:build:   ├ chunks/796-22610ba7c4bd2ef5.js       31.6 kB\ncustomer-app:build:   ├ chunks/b4553ad9-8ca61f7fe4dfe2ba.js  53.6 kB\ncustomer-app:build:   └ other shared chunks (total)          1.86 kB\ncustomer-app:build: \ncustomer-app:build: \ncustomer-app:build: ○  (Static)  prerendered as static content\ncustomer-app:build: \n@enterprise/auth-service:build: cache hit, replaying logs 16560a8b6b915974\n@enterprise/auth-service:build: \n@enterprise/auth-service:build: > @enterprise/auth-service@0.1.0 build C:\\ENTERPRISE-PLATFORM\\services\\auth-service\n@enterprise/auth-service:build: > tsc -p tsconfig.json\n@enterprise/auth-service:build: \n@enterprise/shared-types:build: cache hit, replaying logs dd7b2bba79ddcc4c\n@enterprise/shared-types:build: \n@enterprise/shared-types:build: > @enterprise/shared-types@0.1.0 build C:\\ENTERPRISE-PLATFORM\\packages\\shared-types\n@enterprise/shared-types:build: > tsc -p tsconfig.json\n@enterprise/shared-types:build: \ncompany-erp:build: cache hit, replaying logs 236c82367af3d2c2\ncompany-erp:build: \ncompany-erp:build: > company-erp@0.1.0 build C:\\ENTERPRISE-PLATFORM\\apps\\company-erp\ncompany-erp:build: > next build\ncompany-erp:build: \ncompany-erp:build:   ▲ Next.js 14.2.15\ncompany-erp:build: \ncompany-erp:build:    Creating an optimized production build ...\ncompany-erp:build:  ✓ Compiled successfully\ncompany-erp:build:    Linting and checking validity of types ...\ncompany-erp:build:    Collecting page data ...\ncompany-erp:build:    Generating static pages (0/5) ...\ncompany-erp:build:    Generating static pages (1/5) \r\ncompany-erp:build:    Generating static pages (2/5) \r\ncompany-erp:build:    Generating static pages (3/5) \r\ncompany-erp:build:  ✓ Generating static pages (5/5)\ncompany-erp:build:    Finalizing page optimization ...\ncompany-erp:build:    Collecting build traces ...\ncompany-erp:build: \ncompany-erp:build: Route (app)                              Size     First Load JS\ncompany-erp:build: ┌ ○ /                                    5.26 kB        92.3 kB\ncompany-erp:build: └ ○ /_not-found                          872 B            88 kB\ncompany-erp:build: + First Load JS shared by all            87.1 kB\ncompany-erp:build:   ├ chunks/796-22610ba7c4bd2ef5.js       31.6 kB\ncompany-erp:build:   ├ chunks/b4553ad9-8ca61f7fe4dfe2ba.js  53.6 kB\ncompany-erp:build:   └ other shared chunks (total)          1.86 kB\ncompany-erp:build: \ncompany-erp:build: \ncompany-erp:build: ○  (Static)  prerendered as static content\ncompany-erp:build: \nfield-operations:build: cache hit, replaying logs 880e9f5f8f48b522\nfield-operations:build: \nfield-operations:build: > field-operations@0.1.0 build C:\\ENTERPRISE-PLATFORM\\apps\\field-operations\nfield-operations:build: > next build\nfield-operations:build: \nfield-operations:build:   ▲ Next.js 14.2.15\nfield-operations:build: \nfield-operations:build:    Creating an optimized production build ...\nfield-operations:build:  ✓ Compiled successfully\nfield-operations:build:    Linting and checking validity of types ...\nfield-operations:build:    Collecting page data ...\nfield-operations:build:    Generating static pages (0/5) ...\nfield-operations:build:    Generating static pages (1/5) \r\nfield-operations:build:    Generating static pages (2/5) \r\nfield-operations:build:    Generating static pages (3/5) \r\nfield-operations:build:  ✓ Generating static pages (5/5)\nfield-operations:build:    Finalizing page optimization ...\nfield-operations:build:    Collecting build traces ...\nfield-operations:build: \nfield-operations:build: Route (app)                              Size     First Load JS\nfield-operations:build: ┌ ○ /                                    5.26 kB        92.3 kB\nfield-operations:build: └ ○ /_not-found                          872 B            88 kB\nfield-operations:build: + First Load JS shared by all            87.1 kB\nfield-operations:build:   ├ chunks/796-22610ba7c4bd2ef5.js       31.6 kB\nfield-operations:build:   ├ chunks/b4553ad9-8ca61f7fe4dfe2ba.js  53.6 kB\nfield-operations:build:   └ other shared chunks (total)          1.86 kB\nfield-operations:build: \nfield-operations:build: \nfield-operations:build: ○  (Static)  prerendered as static content\nfield-operations:build: \n\n Tasks:    12 successful, 12 total\nCached:    12 cached, 12 total\n  Time:    618ms >>> FULL TURBO"
+    },
+    {
+      "component": "pnpm test",
+      "status": "NOT VERIFIED",
+      "method": "pnpm test",
+      "exitCode": 0,
+      "evidence": "> enterprise-platform@0.1.0 test C:\\ENTERPRISE-PLATFORM\n> turbo run test\n\n\n   • turbo 2.11.14\n   • Packages in scope: @enterprise/api-gateway, @enterprise/auth-service, @enterprise/core-service, @enterprise/document-service, @enterprise/notification-service, @enterprise/shared-config, @enterprise/shared-db, @enterprise/shared-types, @enterprise/shared-utils, company-erp, customer-app, field-operations\n   • Running test in 12 packages\n   • Remote caching disabled\n\n@enterprise/shared-config:test: cache hit, replaying logs 4cd9cc183cd6653f\n@enterprise/shared-config:test: \n@enterprise/shared-config:test: > @enterprise/shared-config@0.1.0 test C:\\ENTERPRISE-PLATFORM\\packages\\shared-config\n@enterprise/shared-config:test: > node --test\n@enterprise/shared-config:test: \n@enterprise/shared-config:test: ℹ tests 0\n@enterprise/shared-config:test: ℹ suites 0\n@enterprise/shared-config:test: ℹ pass 0\n@enterprise/shared-config:test: ℹ fail 0\n@enterprise/shared-config:test: ℹ cancelled 0\n@enterprise/shared-config:test: ℹ skipped 0\n@enterprise/shared-config:test: ℹ todo 0\n@enterprise/shared-config:test: ℹ duration_ms 103.8207\n@enterprise/shared-db:test: cache hit, replaying logs a7a4158b236adb9d\n@enterprise/shared-db:test: \n@enterprise/shared-db:test: > @enterprise/shared-db@0.1.0 test C:\\ENTERPRISE-PLATFORM\\packages\\shared-db\n@enterprise/shared-db:test: > node --test\n@enterprise/shared-db:test: \n@enterprise/shared-db:test: ℹ tests 0\n@enterprise/shared-db:test: ℹ suites 0\n@enterprise/shared-db:test: ℹ pass 0\n@enterprise/shared-db:test: ℹ fail 0\n@enterprise/shared-db:test: ℹ cancelled 0\n@enterprise/shared-db:test: ℹ skipped 0\n@enterprise/shared-db:test: ℹ todo 0\n@enterprise/shared-db:test: ℹ duration_ms 85.0169\n@enterprise/api-gateway:test: cache hit, replaying logs 5d2b9d6af38d5a80\n@enterprise/shared-utils:test: cache hit, replaying logs 52d23d7e7d3124f4\n@enterprise/api-gateway:test: \n@enterprise/api-gateway:test: > @enterprise/api-gateway@0.1.0 test C:\\ENTERPRISE-PLATFORM\\services\\api-gateway\n@enterprise/api-gateway:test: > node --test\n@enterprise/api-gateway:test: \n@enterprise/api-gateway:test: ℹ tests 0\n@enterprise/api-gateway:test: ℹ suites 0\n@enterprise/api-gateway:test: ℹ pass 0\n@enterprise/api-gateway:test: ℹ fail 0\n@enterprise/api-gateway:test: ℹ cancelled 0\n@enterprise/api-gateway:test: ℹ skipped 0\n@enterprise/api-gateway:test: ℹ todo 0\n@enterprise/api-gateway:test: ℹ duration_ms 235.1866\n@enterprise/shared-utils:test: \n@enterprise/shared-utils:test: > @enterprise/shared-utils@0.1.0 test C:\\ENTERPRISE-PLATFORM\\packages\\shared-utils\n@enterprise/shared-utils:test: > node --test\n@enterprise/shared-utils:test: \n@enterprise/shared-utils:test: ℹ tests 0\n@enterprise/shared-utils:test: ℹ suites 0\n@enterprise/shared-utils:test: ℹ pass 0\n@enterprise/shared-utils:test: ℹ fail 0\n@enterprise/shared-utils:test: ℹ cancelled 0\n@enterprise/shared-utils:test: ℹ skipped 0\n@enterprise/shared-utils:test: ℹ todo 0\n@enterprise/shared-utils:test: ℹ duration_ms 152.1436\n@enterprise/core-service:test: cache hit, replaying logs e449d739541d044f\n@enterprise/auth-service:test: cache hit, replaying logs 0d36d9aff17aa2ff\n@enterprise/core-service:test: \n@enterprise/core-service:test: > @enterprise/core-service@0.1.0 test C:\\ENTERPRISE-PLATFORM\\services\\core-service\n@enterprise/core-service:test: > node --test\n@enterprise/core-service:test: \n@enterprise/core-service:test: ℹ tests 0\n@enterprise/core-service:test: ℹ suites 0\n@enterprise/core-service:test: ℹ pass 0\n@enterprise/core-service:test: ℹ fail 0\n@enterprise/core-service:test: ℹ cancelled 0\n@enterprise/core-service:test: ℹ skipped 0\n@enterprise/core-service:test: ℹ todo 0\n@enterprise/core-service:test: ℹ duration_ms 110.9107\n@enterprise/auth-service:test: \n@enterprise/auth-service:test: > @enterprise/auth-service@0.1.0 test C:\\ENTERPRISE-PLATFORM\\services\\auth-service\n@enterprise/auth-service:test: > node --test\n@enterprise/auth-service:test: \n@enterprise/auth-service:test: ℹ tests 0\n@enterprise/auth-service:test: ℹ suites 0\n@enterprise/auth-service:test: ℹ pass 0\n@enterprise/auth-service:test: ℹ fail 0\n@enterprise/auth-service:test: ℹ cancelled 0\n@enterprise/auth-service:test: ℹ skipped 0\n@enterprise/auth-service:test: ℹ todo 0\n@enterprise/auth-service:test: ℹ duration_ms 206.0379\n@enterprise/notification-service:test: cache hit, replaying logs 19236bb289a0e2a3\n@enterprise/document-service:test: cache hit, replaying logs f56eaab46b3b00fc\n@enterprise/notification-service:test: \n@enterprise/notification-service:test: > @enterprise/notification-service@0.1.0 test C:\\ENTERPRISE-PLATFORM\\services\\notification-service\n@enterprise/notification-service:test: > node --test\n@enterprise/notification-service:test: \n@enterprise/notification-service:test: ℹ tests 0\n@enterprise/notification-service:test: ℹ suites 0\n@enterprise/notification-service:test: ℹ pass 0\n@enterprise/notification-service:test: ℹ fail 0\n@enterprise/notification-service:test: ℹ cancelled 0\n@enterprise/notification-service:test: ℹ skipped 0\n@enterprise/notification-service:test: ℹ todo 0\n@enterprise/notification-service:test: ℹ duration_ms 251.4616\n@enterprise/document-service:test: \n@enterprise/document-service:test: > @enterprise/document-service@0.1.0 test C:\\ENTERPRISE-PLATFORM\\services\\document-service\n@enterprise/document-service:test: > node --test\n@enterprise/document-service:test: \n@enterprise/document-service:test: ℹ tests 0\n@enterprise/document-service:test: ℹ suites 0\n@enterprise/document-service:test: ℹ pass 0\n@enterprise/document-service:test: ℹ fail 0\n@enterprise/document-service:test: ℹ cancelled 0\n@enterprise/document-service:test: ℹ skipped 0\n@enterprise/document-service:test: ℹ todo 0\n@enterprise/document-service:test: ℹ duration_ms 250.2762\n\n Tasks:    8 successful, 8 total\nCached:    8 cached, 8 total\n  Time:    691ms >>> FULL TURBO"
+    },
+    {
+      "component": "CLAUDE.md content",
+      "status": "PASS",
+      "method": "fs check",
+      "exitCode": 0,
+      "evidence": "size=646 all keywords present"
+    },
+    {
+      "component": "CURRENT_STATUS.md content",
+      "status": "PASS",
+      "method": "fs check",
+      "exitCode": 0,
+      "evidence": "size=1035 all keywords present"
+    },
+    {
+      "component": "NEXT_ACTION.md content",
+      "status": "PASS",
+      "method": "fs check",
+      "exitCode": 0,
+      "evidence": "size=438 all keywords present"
+    },
+    {
+      "component": "CI workflow config",
+      "status": "PASS",
+      "method": "fs check",
+      "exitCode": 0,
+      "evidence": "All required steps present (config only, not executed on GitHub)"
+    }
+  ]
+}

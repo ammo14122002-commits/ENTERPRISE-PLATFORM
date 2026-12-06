@@ -1,0 +1,21 @@
+node_modules/
+.next/
+dist/
+.turbo/
+.env
+.env.local
+*.log
+coverage/
+.DS_Store
+Thumbs.db
+
+# Environment secrets
+.env.*
+!.env.example
+
+# Private keys and certificates
+*.pem
+*.key
+
+# TypeScript build cache
+*.tsbuildinfo
