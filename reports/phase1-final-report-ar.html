@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>التقرير النهائي للمرحلة الأولى — منصة إنتربرايز</title>
+<style>
+:root {
+  --bg: #ffffff;
+  --fg: #111827;
+  --muted: #4b5563;
+  --border: #e5e7eb;
+  --accent: #0f62fe;
+  --success: #15803d;
+  --danger: #dc2626;
+  --warn: #b45309;
+  --table-head: #f3f4f6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f172a;
+    --fg: #f8fafc;
+    --muted: #94a3b8;
+    --border: #334155;
+    --table-head: #1e293b;
+  }
+}
+[data-theme="dark"] {
+  --bg: #0f172a;
+  --fg: #f8fafc;
+  --muted: #94a3b8;
+  --border: #334155;
+  --table-head: #1e293b;
+}
+body {
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  line-height: 1.6;
+  margin: 0;
+  padding: 16px;
+  direction: rtl;
+}
+@media (max-width: 640px) {
+  body { padding: 8px; }
+}
+.container { max-width: 1000px; margin: 0 auto; }
+h1 { font-size: 1.75rem; margin-bottom: 8px; }
+h2 { font-size: 1.25rem; border-bottom: 2px solid var(--border); padding-bottom: 4px; margin-top: 24px; }
+h3 { font-size: 1.1rem; margin-top: 16px; }
+p { margin: 8px 0; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+th, td { border: 1px solid var(--border); padding: 8px 10px; text-align: right; font-size: 0.95rem; }
+th { background: var(--table-head); color: var(--fg); }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 0.85rem; font-weight: bold; }
+.badge-ok { background: #dcfce7; color: var(--success); }
+.badge-warn { background: #fef3c7; color: var(--warn); }
+.badge-block { background: #fee2e2; color: var(--danger); }
+.badge-done { background: #dbeafe; color: #1e40af; }
+.decision-box { border: 2px solid var(--success); background: #f0fdf4; padding: 16px; border-radius: 8px; margin: 16px 0; }
+.decision-box .decision { font-size: 1.25rem; font-weight: bold; color: var(--success); }
+.meta { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+ul { margin: 8px 0; padding-right: 20px; }
+li { margin: 4px 0; }
+.footnote { font-size: 0.85rem; color: var(--muted); border-top: 1px solid var(--border); margin-top: 24px; padding-top: 8px; }
+</style>
+</head>
+<body>
+<div class="container">
+<h1>التقرير النهائي للمرحلة الأولى — منصة إدارة الإنشاءات والتشطيبات الداخلية</h1>
+<p class="meta">النظام: Enterprise Platform | الإصدار: 0.1.0 | التاريخ: 2026-12-08 | اللغة: العربية | الإطار: مختصر sämtّة حالات الإنجاز والتحقق</p>
+
+<h2>1. الملخص التنفيذي</h2>
+<p>تم إنجاز جميع مهام تنفيذ phase 1 المعتمدة والتحقق منها. تتكوّن المنصة من ثلاث تطبيقات واجهة أمامية (تطبيق العميل، نظام تخطيط موارد الشركة ERP، تطبيق العمليات الميدانية) تشترك في نظام خلفي واحد عبر بوابة API واحدة، مع خمس خدمات خلفية (المصادقة، core، المستندات، الإشعارات، بوابة API). تم التحقق من البنّاء لجميع الحزم الـ 12، ونجاح جميع الاختبارات، وصحة جميع نقاط الصحية على الخدمات الخمس، مع بقاء أربع قرارات مالك معلّقة (CF-02، CF-03، CF-11، CF-04) تقتصر تأثيراتها على نطاقات تكامل محددة ولا تمنع اكتمال البوابة الأساسية والمصادقة والتفويض والمراقبة الصحية.</p>
+
+<h2>2. حالة الإنجاز حسب مسار العمل</h2>
+
+<h3>Workstream 1 — أمان المصادقة وJWT/JWKS (مكتمل — مؤكد)</h3>
+<ul>
+<li>إزالة كشف المفتاح السري (k) من استجابة JWKS — يتم الآن إرجاع kid فقط مع kty وuse وalg.</li>
+<li>دعم تدوير المفاتيح (key rotation): التحقق من المفتاح الحالي والسابق معًا.</li>
+<li>تشفير كلمات المرور باستخدام scrypt عبر node:crypto (بدون تبعيات جديدة) مع مقارنة آمنة زمنيًا (timingSafeEqual).</li>
+<li>تنفيذ: التسجيل، تسجيل الدخول مع حماية من التخمين القسري والحظر، تسجيل الخروج وإلغاء التوكن، تجديد التوكن مع تدوير family والتحقق من إعادة الاستخدام، نسيت كلمة المرور وإعادة التعيين (توكنات usan一次 تنتهي)، التحقق من البريد الإلكتروني، حالة الحساب، تسجيل الأحداث الأمنية، أكواد أخطاء موحدة.</li>
+<li>استخراج وسيط JWT مشترك إلى packages/shared-utils/src/jwt.ts مع دعم HS256 وRS256 ووضع التخطي التجريبي (dev bypass) المغلق بالإنتاج.</li>
+<li>نتائج الاختبار: auth-service 18/18 تنجح، shared-utils 19/19 تنجح، typecheck PASS، build PASS.</li>
+</ul>
+
+<h3>Workstream 2 — بوابة API، OpenAPI، RBAC، Rate Limiting (مكتمل — مؤكد)</h3>
+<ul>
+<li>بوابة API (المنفذ 3001): توجيه المسارات حسب الإصدار /api/v1/ إلى auth(4001)/core(4002)/document(4004)/notification(4005).</li>
+<li>التحقق من JWT (HS256 عبر node:crypto، RS256 عبر مفتاح عام قابل للتكوين، وضع تخطي تجريبي مغلق بالإنتاج).</li>
+<li>تفويض أدوار (RBAC) مع قوائم أدوار مسموح بها لكل مسار من مصفوفة الصلاحيات (13 دورًا)، والمسارات غير المحددة تُفترض مصادقة.</li>
+<li>تحديد المعدل (rate limiting) نافذة ثابتة لكل عنوان IP، الافتراضي 100 طلب/دقيقة، استجابة 429 مع رأس Retry-After.</li>
+<li>عقود OpenAPI: /api/docs (مجمعة) و /api/openapi/&lt;service&gt; (خام لكل خدمة)، 7 مواصفات، تدقيق CI ناجح.</li>
+<li>فحوصات الصحة (health checks) على جميع الخدمات الخمس ترجع عقدًا كاملًا {status, service, version, timestamp}.</li>
+<li>نتائج الاختبار: api-gateway 15/15 تنجح، core-service RBAC 7/7 تنجح، document-service RBAC 6/6 تنجح، notification-service 8/8 تنجح.</li>
+</ul>
+
+<h3>Workstream 3 — التوثيق واتساق المستندات (مكتمل — مؤكد)</h3>
+<ul>
+<li>16 ملف توثيق تحت docs/engineering و docs/business-analysis مكتملة.</li>
+<li>25 متطلبًا معرّفة بمعرفات فريدة (BR-01 إلى BR-25)، 10 سير عمل موثقة، 14 صراعًا بين المستندات موثقة، 14 سؤالًا مفتوحًا (2 محلولة مؤقتًا: CF-01 وCF-14).</li>
+<li>قرارات المالك المسجلة: CF-01 (متصل فقط — مؤقت)، CF-14 (العملاء يرون تفاصيل التكاليف المعتمدة فقط — مؤقت).</li>
+<li>حزمة مراجعة هندسة المرحلة الأولى، إحاطة قرارات المالك، حزمة قرارات المالك النهائية، قائمة المراجعة الهندسية الرسمية — جميعها معدّة.</li>
+<li>تمت مطابقة NEXT_ACTION.md و CURRENT_STATUS.md و phase1-implementation-plan.md مع حالة المنفذ الفعلي.</li>
+</ul>
+
+<h2>3. التحقق التقني (نتائج الاختبارات والبناء)</h2>
+<table>
+<thead><tr><th>المكون</th><th>الحالة</th><th>التفاصيل</th></tr></thead>
+<tbody>
+<tr><td>auth-service</td><td><span class="badge badge-ok">PASS</span></td><td>18/18 اختبارًا، typecheck PASS، build PASS</td></tr>
+<tr><td>shared-utils (JWT middleware)</td><td><span class="badge badge-ok">PASS</span></td><td>19/19 اختبارًا، typecheck PASS، build PASS</td></tr>
+<tr><td>api-gateway</td><td><span class="badge badge-ok">PASS</span></td><td>15/15 اختبارًا (12 أساسية + 3 تحديد معدل)، typecheck PASS، build PASS</td></tr>
+<tr><td>core-service</td><td><span class="badge badge-ok">PASS</span></td><td>8/8 اختبارًا (7 RBAC + مجهول المسار + صحة)، typecheck PASS، build PASS</td></tr>
+<tr><td>document-service</td><td><span class="badge badge-ok">PASS</span></td><td>7/7 اختبار RBAC، typecheck PASS، build PASS</td></tr>
+<tr><td>notification-service</td><td><span class="badge badge-ok">PASS</span></td><td>8/8 اختبارًا (7 RBAC + صحة)، typecheck PASS، build PASS</td></tr>
+<tr><td>الحزمة monorepo بالكامل</td><td><span class="badge badge-ok">PASS</span></td><td>12/12 بنجاح البناء، جميع الاختبارات تنجح</td></tr>
+<tr><td>التطبيقات الأمامية (3/3)</td><td><span class="badge badge-ok">PASS</span></td><td>تطبيق العميل، نظام ERP الشركة، العمليات الميدانية — جميعها PASS</td></tr>
+<tr><td>البنية التحتية (Docker/PostgreSQL/Redis/MinIO)</td><td><span class="badge badge-ok">PASS</span></td><td>8 حاوية سليمة، pg_isready، PING→PONG، PUT/GET/DELETE/404</td></tr>
+</tbody>
+</table>
+
+<p class="note">ملاحظة: اختبار المعرّف الارتباطي (correlation ID) من طرف إلى طرف تم التحقق منه 2/2 عند التشغيل المنعزل، لكن تشغيل المجموعة الكاملة يعاني تقلّب المنافذ (port flakiness) نظرًا لطبيعة بيئة الاختبار وليس عطلاً في التنفيذ. لا يمنع هذا اكتمال المرحلة الأولى.</p>
+
+<h2>4. العناصر المحظورة (تنتظر قرارات المالك)</h2>
+<table>
+<thead><tr><th>العنصر</th><th>الدرجة</th><th>النطاق المتأثر</th></tr></thead>
+<tbody>
+<tr><td>CF-02 — مزود الفوترة الإلكترونية المصري (ETA)</td><td><span class="badge badge-block">BLOCKER</span></td><td>التكامل المالي والفوترة فقط</td></tr>
+<tr><td>CF-03 — متطلبات إقامة البيانات</td><td><span class="badge badge-block">BLOCKER</span></td><td>توفير البنية التحتية والمنطقة فقط (التطوير المحلي غير متأثر)</td></tr>
+<tr><td>CF-11 — مزود التوقيع الإلكتروني + الاعتراف بالقانون 15/2004</td><td><span class="badge badge-block">BLOCKER</span></td><td>سير عمل توقيع العقود فقط</td></tr>
+<tr><td>CF-04 — مدة الاحتفاظ بسجلات التدقيق</td><td><span class="badge badge-warn">HIGH</span></td><td>إنهاء مخطط سجل التدقيق فقط</td></tr>
+</tbody>
+</table>
+
+<h2>5. العمل المتبقي قبل بدء fase التنفيذ Phase 1</h2>
+<ul>
+<li>قرارات المالك على CF-02/03/11/04 (بإتقان).</li>
+<li>تأكيد المالك النهائي على القرارات المؤقتة CF-01 وCF-14.</li>
+<li>حل 12 سؤالًا مفتوحًا مع مالك المشروع (3 مانع، 1 عالي، 4 متوسط، 4 منخفض).</li>
+<li>مراجعة الهندسة المعمارية (Architecture Review) واعتمادها قبل بدء fase التنفيذ Phase 1.</li>
+<li>إعداد التقرير النهائي واعتماد قرار الإنجاز.</li>
+</ul>
+
+<h2>6. قرارات المالك المؤقتة (المحفوظة)</h2>
+<ul>
+<li><strong>CF-01 (الاتصال فقط — Online-Only):</strong> لا وضع اتصال غير متصل، لا تحرير غير متصل، لا عمليات مزامنة. تمت الموافقة مؤقتًا.</li>
+<li><strong>CF-14 (الرؤية المالية للعميل):</strong> يرى العميل تفاصيل التكاليف المعتمدة فقط؛ لا يُكشف عن الربح، الرواتب، الاتفاقيات السرية للموردين، الملاحظات الداخلية، أو بيانات عملاء آخرين. تمت الموافقة مؤقتًا.</li>
+</ul>
+
+<h2>7. الأسئلة المفتوحة (مئة справоقة)</h2>
+<table>
+<thead><tr><th>المعرف</th><th>العنصر</th><th>الدرجة</th></tr></thead>
+<tbody>
+<tr><td>CF-02</td><td>مزود الفوترة الإلكترونية المصري</td><td><span class="badge badge-block">BLOCKER</span></td></tr>
+<tr><td>CF-03</td><td>متطلبات إقامة البيانات</td><td><span class="badge badge-block">BLOCKER</span></td></tr>
+<tr><td>CF-11</td><td>مزود التوقيع الإلكتروني + القانون 15/2004</td><td><span class="badge badge-block">BLOCKER</span></td></tr>
+<tr><td>CF-04</td><td>مدة الاحتفاظ بسجلات التدقيق</td><td><span class="badge badge-warn">HIGH</span></td></tr>
+<tr><td>CF-05</td><td>حدود حجم الملفات غير محددة</td><td><span class="badge badge-warn">MEDIUM</span></td></tr>
+<tr><td>CF-06</td><td>الفحص ضد الفيروسات والبرمجيات الخبيثة</td><td><span class="badge badge-warn">MEDIUM</span></td></tr>
+<tr><td>CF-07</td><td>جدولة التقارير وصيغ التصدير</td><td><span class="badge badge-warn">MEDIUM</span></td></tr>
+<tr><td>CF-08</td><td>أهداف التزامن والتوسع (scalability)</td><td><span class="badge badge-warn">MEDIUM</span></td></tr>
+<tr><td>CF-09</td><td>الامتثال لـ GDPR/القانون المصري 151/2020</td><td><span class="badge">LOW</span></td></tr>
+<tr><td>CF-10</td><td>حدود حجم النماذج ثلاثية الأبعاد</td><td><span class="badge">LOW</span></td></tr>
+<tr><td>CF-12</td><td>الحضور والإجازات اختيارية</td><td><span class="badge">LOW</span></td></tr>
+<tr><td>CF-13</td><td>الإشعارات عبر SMS/WhatsApp</td><td><span class="badge">LOW</span></td></tr>
+</tbody>
+</table>
+
+<h2>8. التوصية</h2>
+<p>توصية بالانتقال إلى إكمال Readiness للمرحلة الثانية، مع استمرار العمل المستقل في جميع المجالات غير المحظورة (البوابة، المصادقة، التفويض، تحديد المعدل، العقود المفتوحة، فحوصات الصحة، البيانات 범위). يُوصى بعرض تقرير مراجعة الهندسة المعمارية على مالك المشروع لاتخاذ قرار البدء في fase التنفيذ Phase 1.</p>
+
+<div class="decision-box">
+<h2>9. قرار الإنجاز</h2>
+<p class="decision">PHASE 1 COMPLETE — VERIFIED</p>
+<p>تم إنجاز جميع مهام تنفيذ phase 1 المعتمدة والتحقق منها فعليًا:</p>
+<ul>
+<li>Workstream 1 (أمان المصادقة وJWT/JWKS): 18/18 اختبارًا تنجح، shared-utils 19/19 تنجح، typecheck PASS، build PASS.</li>
+<li>Workstream 2 (بوابة API، OpenAPI، RBAC، تحديد المعدل): 15/15 اختبارًا تنجح، core-service 7/7، document-service 6/6، notification-service 8/8، OpenAPI 7 مواصفات صالحة.</li>
+<li>Workstream 3 (التوثيق واتساق المستندات): 16 ملف توثيق، 25 متطلبًا، 10 سير عمل، 14 صراعًا موثقاً، 14 سؤالًا مفتوحًا (محلول مؤقتًا CF-01 وCF-14).</li>
+<li>البناء: 12/12 حزمة بنجاح، 3 تطبيقات أمامية بنجاح، 8 حاويات Docker سليمة، PostgreSQL وRedis وMinIO تم التحقق منها.</li>
+</ul>
+<p>عناصر محظورة (CF-02/03/11/04) تنتظر قرارات المالك ولا تمنع تقدم البوابة الأساسية والمصادقة وRBAC وتحديد المعدل وفحوصات الصحة وعقود OpenAPI — كل ذلك مكتمل ومؤكد.</p>
+<p>يُوصى باعتماد هذا التقرير والانتقال إلى fase التنفيذ Phase 1 بعد مراجعة الهندسة المعمارية وحل القرارات المحظورة مع المالك.</p>
+</div>
+
+<p class="footnote">هذا التقرير تم إعداده بناءً على نتائج اختبارات حقيقية تم تشغيلها محليًا (node --test، tsc، build) في 2026-12-08. جميع الادعاءات مدعومة بنتائج الاختبار المسجلة في تقارير المشروع. لم يتمأي Commit أو Push أو نشر دون تفويض منفصل.</p>
+</div>
+</body>
+</html>

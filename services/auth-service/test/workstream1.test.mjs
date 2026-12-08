@@ -1,0 +1,301 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+
+const PORT = 4099;
+const BASE = `http://localhost:${PORT}`;
+const JWT_SECRET = 'test-secret-do-not-use-in-prod';
+
+function fetchJson(method, path, body, headers) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(path, BASE);
+    const opts = { method, hostname: url.hostname, port: Number(url.port), path: url.pathname + url.search, headers: { 'Content-Type': 'application/json', ...headers } };
+    const req = http.request(opts, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        let b;
+        try { b = raw ? JSON.parse(raw) : {}; } catch { b = raw; }
+        resolve({ status: res.statusCode ?? 0, body: b, headers: res.headers });
+      });
+    });
+    req.on('error', reject);
+    if (body !== undefined) req.write(JSON.stringify(body));
+    req.end();
+  });
+}
+
+async function spawnServer(env) {
+  const { spawn } = await import('node:child_process');
+  const child = spawn('node', ['dist/index.js'], {
+    cwd: 'C:\\ENTERPRISE-PLATFORM\\services\\auth-service',
+    env: { ...process.env, PORT: String(PORT), JWT_SECRET, ...env },
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+  return new Promise((resolve) => {
+    const stop = () => { try { child.kill('SIGTERM'); } catch {} };
+    const check = () => {
+      fetchJson('GET', '/health', undefined, undefined).then(() => resolve({ stop })).catch(() => setTimeout(check, 100));
+    };
+    check();
+    child.on('exit', () => {});
+  });
+}
+
+async function register(username, password = 'StrongPass123', role = 'Customer', email) {
+  return fetchJson('POST', '/api/v1/auth/register', { username, password, role, ...(email ? { email } : {}) });
+}
+
+async function verifyEmail(token) {
+  return fetchJson('GET', `/api/v1/auth/verify-email?token=${token}`);
+}
+
+test('register creates pending account and issues verify token', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const { status, body } = await register('alice', 'StrongPass123', 'Customer', 'alice@example.com');
+    assert.equal(status, 201);
+    assert.equal(body.user.status, 'pending');
+    assert.equal(body.user.emailVerified, false);
+    assert.ok(body.verifyToken, 'verify token issued');
+    stop();
+  } finally { stop(); }
+});
+
+test('register rejects duplicate username', async () => {
+  const { stop } = await spawnServer();
+  try {
+    await register('bob', 'StrongPass123');
+    const { status, body } = await register('bob', 'StrongPass123');
+    assert.equal(status, 409);
+    assert.equal(body.error.code, 'CONFLICT');
+    stop();
+  } finally { stop(); }
+});
+
+test('register rejects short password', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const { status } = await register('carol', 'short');
+    assert.equal(status, 400);
+    stop();
+  } finally { stop(); }
+});
+
+test('login fails for unverified email (pending account)', async () => {
+  const { stop } = await spawnServer();
+  try {
+    await register('dave', 'StrongPass123');
+    const { status, body } = await fetchJson('POST', '/api/v1/auth/login', { username: 'dave', password: 'StrongPass123' });
+    assert.equal(status, 403);
+    assert.equal(body.error.code, 'EMAIL_NOT_VERIFIED');
+    stop();
+  } finally { stop(); }
+});
+
+test('login with valid credentials after email verification', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const reg = await register('eve', 'StrongPass123');
+    await verifyEmail(reg.body.verifyToken);
+
+    const login = await fetchJson('POST', '/api/v1/auth/login', { username: 'eve', password: 'StrongPass123' });
+    assert.equal(login.status, 200);
+    assert.ok(login.body.access_token);
+    assert.ok(login.body.refresh_token);
+    assert.equal(login.body.expires_in, 900);
+    stop();
+  } finally { stop(); }
+});
+
+test('login rejects wrong password', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const reg = await register('frank', 'StrongPass123');
+    await verifyEmail(reg.body.verifyToken);
+
+    const { status, body } = await fetchJson('POST', '/api/v1/auth/login', { username: 'frank', password: 'WrongPass123' });
+    assert.equal(status, 401);
+    assert.equal(body.error.code, 'UNAUTHORIZED');
+    stop();
+  } finally { stop(); }
+});
+
+test('login locks account after repeated failures (brute-force protection)', async () => {
+  const { stop } = await spawnServer({ BF_MAX_ATTEMPTS: '3' });
+  try {
+    const reg = await register('grace', 'StrongPass123');
+    await verifyEmail(reg.body.verifyToken);
+
+    for (let i = 0; i < 4; i++) {
+      await fetchJson('POST', '/api/v1/auth/login', { username: 'grace', password: 'WrongPass' });
+    }
+    const { status, body, headers } = await fetchJson('POST', '/api/v1/auth/login', { username: 'grace', password: 'WrongPass' });
+    assert.equal(status, 429);
+    assert.equal(body.error.code, 'RATE_LIMITED');
+    assert.ok(Number(headers['retry-after'] ?? 0) > 0, 'Retry-After header present');
+    // Correct password while locked still rejected
+    const { status: s2 } = await fetchJson('POST', '/api/v1/auth/login', { username: 'grace', password: 'StrongPass123' });
+    assert.equal(s2, 429);
+    stop();
+  } finally { stop(); }
+});
+
+test('logout revokes refresh token', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const reg = await register('heidi', 'StrongPass123');
+    await verifyEmail(reg.body.verifyToken);
+    const login = await fetchJson('POST', '/api/v1/auth/login', { username: 'heidi', password: 'StrongPass123' });
+    const accessToken = login.body.access_token;
+    const refreshToken = login.body.refresh_token;
+
+    const logout = await fetchJson('POST', '/api/v1/auth/logout', { refresh_token: refreshToken }, { Authorization: `Bearer ${accessToken}` });
+    assert.equal(logout.status, 200);
+
+    // Refresh with revoked token should fail
+    const { status, body } = await fetchJson('POST', '/api/v1/auth/refresh', { refresh_token: refreshToken });
+    assert.equal(status, 401);
+    assert.equal(body.error.code, 'REFRESH_REVOKED');
+    stop();
+  } finally { stop(); }
+});
+
+test('refresh rotation: old token invalidated, new token works', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const reg = await register('ivan', 'StrongPass123');
+    await verifyEmail(reg.body.verifyToken);
+    const login = await fetchJson('POST', '/api/v1/auth/login', { username: 'ivan', password: 'StrongPass123' });
+    const rt1 = login.body.refresh_token;
+
+    // First refresh rotates to rt2
+    const r1 = await fetchJson('POST', '/api/v1/auth/refresh', { refresh_token: rt1 });
+    assert.equal(r1.status, 200);
+    const rt2 = r1.body.refresh_token;
+
+    // rt2 works (second rotation in same family)
+    const r2 = await fetchJson('POST', '/api/v1/auth/refresh', { refresh_token: rt2 });
+    assert.equal(r2.status, 200);
+
+    // rt1 now invalid (reuse detection after rotation)
+    const r1b = await fetchJson('POST', '/api/v1/auth/refresh', { refresh_token: rt1 });
+    assert.equal(r1b.status, 401);
+    assert.equal(r1b.body.error.code, 'REFRESH_REUSE_DETECTED');
+    stop();
+  } finally { stop(); }
+});
+
+test('refresh reuse revokes entire family', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const reg = await register('judy', 'StrongPass123');
+    await verifyEmail(reg.body.verifyToken);
+    const login = await fetchJson('POST', '/api/v1/auth/login', { username: 'judy', password: 'StrongPass123' });
+    const rt1 = login.body.refresh_token;
+
+    const r1 = await fetchJson('POST', '/api/v1/auth/refresh', { refresh_token: rt1 });
+    const rt2 = r1.body.refresh_token;
+
+    // Reuse rt1 after rotation -> family revoked, rt2 now dead too
+    await fetchJson('POST', '/api/v1/auth/refresh', { refresh_token: rt1 });
+    const r2 = await fetchJson('POST', '/api/v1/auth/refresh', { refresh_token: rt2 });
+    assert.equal(r2.status, 401);
+    assert.equal(r2.body.error.code, 'REFRESH_REVOKED');
+    stop();
+  } finally { stop(); }
+});
+
+test('forgot-password returns success for known and unknown user (no enumeration)', async () => {
+  const { stop } = await spawnServer();
+  try {
+    await register('karl', 'StrongPass123');
+    const fp = await fetchJson('POST', '/api/v1/auth/forgot-password', { username: 'karl' });
+    assert.equal(fp.status, 200);
+    const fp2 = await fetchJson('POST', '/api/v1/auth/forgot-password', { username: 'nonexistent' });
+    assert.equal(fp2.status, 200);
+    stop();
+  } finally { stop(); }
+});
+
+test('reset-password with invalid token rejected', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const { status, body } = await fetchJson('POST', '/api/v1/auth/reset-password', { token: 'badtoken', password: 'NewStrongPass123' });
+    assert.equal(status, 400);
+    assert.equal(body.error.code, 'INVALID_TOKEN');
+    stop();
+  } finally { stop(); }
+});
+
+test('verify-email with invalid token rejected', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const { status, body } = await fetchJson('GET', '/api/v1/auth/verify-email?token=badtoken');
+    assert.equal(status, 400);
+    assert.equal(body.error.code, 'INVALID_TOKEN');
+    stop();
+  } finally { stop(); }
+});
+
+test('account status endpoint returns account fields', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const reg = await register('mallory', 'StrongPass123');
+    const userId = reg.body.user.id;
+    const acct = await fetchJson('GET', `/api/v1/auth/account/${userId}`);
+    assert.equal(acct.status, 200);
+    assert.equal(acct.body.user.id, userId);
+    assert.equal(acct.body.user.status, 'pending');
+    assert.equal(acct.body.user.emailVerified, false);
+    stop();
+  } finally { stop(); }
+});
+
+test('JWKS endpoint never exposes symmetric secret k', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const { status, body } = await fetchJson('GET', '/api/v1/auth/jwks');
+    assert.equal(status, 200);
+    const keys = body.keys;
+    assert.ok(Array.isArray(keys) && keys.length > 0);
+    const key = keys[0];
+    assert.equal(key.kty, 'oct');
+    assert.equal(key.alg, 'HS256');
+    assert.ok(key.kid, 'kid present');
+    assert.equal(key.k, undefined, 'symmetric secret k must not be exposed');
+    stop();
+  } finally { stop(); }
+});
+
+test('introspect returns active for valid token, inactive for invalid', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const reg = await register('nina', 'StrongPass123');
+    await verifyEmail(reg.body.verifyToken);
+    const login = await fetchJson('POST', '/api/v1/auth/login', { username: 'nina', password: 'StrongPass123' });
+    const token = login.body.access_token;
+
+    const int = await fetchJson('POST', '/api/v1/auth/introspect', { token });
+    assert.equal(int.status, 200);
+    assert.equal(int.body.active, true);
+
+    const intBad = await fetchJson('POST', '/api/v1/auth/introspect', { token: 'not.a.real.token' });
+    assert.equal(intBad.status, 200);
+    assert.equal(intBad.body.active, false);
+    stop();
+  } finally { stop(); }
+});
+
+test('health returns full contract', async () => {
+  const { stop } = await spawnServer();
+  try {
+    const { status, body } = await fetchJson('GET', '/health');
+    assert.equal(status, 200);
+    assert.equal(body.status, 'ok');
+    assert.equal(body.service, 'auth-service');
+    assert.ok(body.timestamp);
+    stop();
+  } finally { stop(); }
+});
