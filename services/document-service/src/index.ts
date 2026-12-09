@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AuthorizationProvider } from '@enterprise/shared-db';
-import { DbAuthorizationManager, InMemoryAuthorizationProvider, createPostgresAuthorizationProvider, closePgPool as closeSharedPgPool } from '@enterprise/shared-db';
+import { DbAuthorizationManager, InMemoryAuthorizationProvider, createPostgresAuthorizationProvider, closePgPool as closeSharedPgPool, documentOwnership } from '@enterprise/shared-db';
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4004;
 const SERVICE = 'document-service';
@@ -145,24 +145,32 @@ function knownDocumentRoute(method: string, pathname: string): boolean {
 // ---------------------------------------------------------------- Data-scope (ABAC) — DB-backed provider
 // Owner/Super Admin + General Manager are company-wide (null = all projects/rooms).
 // Any DB/backend failure fails closed (empty set) so access is never granted on error.
-// pg-backed provider is used when available. In production, pg MUST be available:
-// there is NO silent in-memory fallback — the service refuses to start rather than
-// running without real data-scope authorization. In non-production (tests / local
-// dev without pg) we fall back to an in-memory provider so the service can start.
+// Provider selection:
+//   - NODE_ENV=production: pg-backed provider REQUIRED; no silent fallback —
+//     the service refuses to start without real data-scope authorization.
+//   - USE_IN_MEMORY_AUTH=1: explicitly force in-memory (isolated unit tests only).
+//   - otherwise: pg-backed provider if pg is installed, else in-memory.
 const pgProvider = createPostgresAuthorizationProvider();
 let provider: AuthorizationProvider;
-if (pgProvider) {
+
+if (process.env.NODE_ENV === 'production') {
+  if (!pgProvider) {
+    throw new Error('[document-service] PostgreSQL authorization provider unavailable and NODE_ENV=production: refusing to start without real data-scope authorization (no silent in-memory fallback). Set PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD or run with NODE_ENV != production.');
+  }
   provider = pgProvider;
-} else if (process.env.NODE_ENV === 'production') {
-  throw new Error('[document-service] PostgreSQL authorization provider unavailable and NODE_ENV=production: refusing to start without real data-scope authorization (no silent in-memory fallback). Set PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD or run with NODE_ENV != production.');
+} else if (process.env.USE_IN_MEMORY_AUTH === '1') {
+  provider = new InMemoryAuthorizationProvider();
+} else if (pgProvider) {
+  provider = pgProvider;
 } else {
   // eslint-disable-next-line no-console
-  console.warn('[document-service] pg unavailable and NODE_ENV != production: falling back to in-memory authorization provider (data-scope NOT DB-backed).');
+  console.warn('[document-service] pg unavailable and USE_IN_MEMORY_AUTH not set: falling back to in-memory authorization provider (data-scope NOT DB-backed).');
   provider = new InMemoryAuthorizationProvider();
 }
 export const dataScope = new DbAuthorizationManager(provider);
 
-// Exported for tests and for the migration path: set in-memory memberships when no DB exists.
+// Exported for tests and for the migration path: set in-memory memberships when
+// an in-memory provider is in use. No-op when the DB-backed provider is active.
 export function setMembership(userId: string, projects: string[], rooms: string[]): void {
   if (provider instanceof InMemoryAuthorizationProvider) {
     provider.setMembership(userId, projects, rooms);
@@ -267,8 +275,22 @@ const server = http.createServer(async (req: http.IncomingMessage, res: http.Ser
     }
 
     // --- Data-scope enforcement (ABAC) for project-scoped routes ---
-    const projectId = projectIdFromPath(pathname);
-    if (projectId && !(await inProjectScope(payload.role ?? '', payload.sub ?? '', payload.tenantId, projectId))) {
+    // Document routes reference a file id; resolve the document's owning
+    // project_id from the documents table (Phase 2: DB-backed ownership) so
+    // authorization is enforced against the document's real project/tenant,
+    // never against an untrusted client-supplied id.
+    let projectId = projectIdFromPath(pathname);
+    let resolvedTenantId = payload.tenantId;
+    if (projectId && pathname.match(/^\/api\/v1\/document\/files\//)) {
+      const ownership = await documentOwnership(projectId);
+      if (!ownership) {
+        json(res, 403, { error: { code: 'FORBIDDEN', message: 'document not found or not accessible' } }, getCorrelationId(req));
+        return;
+      }
+      projectId = ownership.projectId;
+      resolvedTenantId = ownership.tenantId;
+    }
+    if (projectId && !(await inProjectScope(payload.role ?? '', payload.sub ?? '', resolvedTenantId, projectId))) {
       json(res, 403, { error: { code: 'FORBIDDEN', message: 'project not in user data scope' } }, getCorrelationId(req));
       return;
     }

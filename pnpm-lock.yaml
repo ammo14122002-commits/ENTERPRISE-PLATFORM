@@ -141,7 +141,7 @@ importers:
   packages/shared-db:
     dependencies:
       pg:
-        specifier: ^8.15.3
+        specifier: ^8.23.1
         version: 8.23.1
     devDependencies:
       typescript:

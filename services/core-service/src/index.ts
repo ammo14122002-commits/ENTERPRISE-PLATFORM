@@ -140,26 +140,36 @@ function roleAllowed(payload: JwtPayload | undefined, allowed: RoleList): boolea
 // Any DB/backend failure fails closed (empty set) so access is never granted on error.
 //
 // Provider selection:
-//   - NODE_ENV=test: in-memory provider (deterministic, offline unit tests).
 //   - NODE_ENV=production: pg-backed provider REQUIRED; no silent fallback —
 //     the service refuses to start without real data-scope authorization.
+//   - USE_IN_MEMORY_AUTH=1: explicitly force in-memory (isolated unit tests only).
 //   - otherwise: pg-backed provider if pg is installed, else in-memory.
+//
+// Test mode does NOT silently fall back to InMemory. Real integration tests must
+// run against PostgreSQL. In-memory is only available via the explicit
+// USE_IN_MEMORY_AUTH=1 opt-in so no integration test can accidentally pass
+// using memory instead of the database.
 const pgProvider = createPostgresAuthorizationProvider();
 let provider: AuthorizationProvider;
-if (process.env.NODE_ENV === 'test') {
+
+if (process.env.NODE_ENV === 'production') {
+  if (!pgProvider) {
+    throw new Error('[core-service] PostgreSQL authorization provider unavailable and NODE_ENV=production: refusing to start without real data-scope authorization (no silent in-memory fallback). Set PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD or run with NODE_ENV != production.');
+  }
+  provider = pgProvider;
+} else if (process.env.USE_IN_MEMORY_AUTH === '1') {
   provider = new InMemoryAuthorizationProvider();
 } else if (pgProvider) {
   provider = pgProvider;
-} else if (process.env.NODE_ENV === 'production') {
-  throw new Error('[core-service] PostgreSQL authorization provider unavailable and NODE_ENV=production: refusing to start without real data-scope authorization (no silent in-memory fallback). Set PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD or run with NODE_ENV != production.');
 } else {
   // eslint-disable-next-line no-console
-  console.warn('[core-service] pg unavailable and NODE_ENV != production: falling back to in-memory authorization provider (data-scope NOT DB-backed).');
+  console.warn('[core-service] pg unavailable and USE_IN_MEMORY_AUTH not set: falling back to in-memory authorization provider (data-scope NOT DB-backed).');
   provider = new InMemoryAuthorizationProvider();
 }
 export const dataScope = new DbAuthorizationManager(provider);
 
-// Exported for tests and for the migration path: set in-memory memberships when no DB exists.
+// Exported for tests and for the migration path: set in-memory memberships when
+// an in-memory provider is in use. No-op when the DB-backed provider is active.
 export function setMembership(userId: string, projects: string[], rooms: string[]): void {
   if (provider instanceof InMemoryAuthorizationProvider) {
     provider.setMembership(userId, projects, rooms);

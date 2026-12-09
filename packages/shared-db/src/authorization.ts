@@ -19,9 +19,10 @@ export function defaultDbConfig(): DbConfig {
 }
 
 // Singleton pg Pool created by createPostgresAuthorizationProvider, used for
-// graceful shutdown (close on SIGTERM/SIGINT). Exported so services can wire it
-// into their process-exit handlers.
-export let pgPool: { end: () => Promise<void> } | null = null;
+// graceful shutdown (close on SIGTERM/SIGINT) and for service-owned queries
+// (e.g. document ownership lookup). Exported so services can wire it into their
+// process-exit handlers and use it for DB-backed lookups.
+export let pgPool: { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } | null = null;
 
 // Roles that bypass project/room data scope entirely (company-wide access).
 const BYPASS_ROLES = new Set(['Owner/Super Admin', 'General Manager']);
@@ -86,10 +87,14 @@ export class PostgresAuthorizationProvider implements AuthorizationProvider {
 
   async accessibleProjects(role: string, userId: string, tenantId?: string): Promise<Set<string> | null> {
     if (BYPASS_ROLES.has(role)) return null;
-    let sql = `SELECT project_id FROM project_memberships WHERE user_id = $1`;
+    let sql = `SELECT project_memberships.project_id FROM project_memberships
+      INNER JOIN projects ON projects.id = project_memberships.project_id
+      WHERE project_memberships.user_id = $1
+        AND project_memberships.revoked_at IS NULL
+        AND projects.status = 'active'`;
     const params: unknown[] = [userId];
     if (tenantId) {
-      sql += ` AND EXISTS (SELECT 1 FROM projects p WHERE p.id = project_memberships.project_id AND p.tenant_id = $2)`;
+      sql += ` AND projects.tenant_id = $2`;
       params.push(tenantId);
     }
     const { rows } = await this.query(sql, params);
@@ -98,10 +103,16 @@ export class PostgresAuthorizationProvider implements AuthorizationProvider {
 
   async accessibleRooms(role: string, userId: string, tenantId?: string): Promise<Set<string> | null> {
     if (BYPASS_ROLES.has(role)) return null;
-    let sql = `SELECT room_id FROM room_memberships WHERE user_id = $1`;
+    let sql = `SELECT room_memberships.room_id FROM room_memberships
+      INNER JOIN rooms ON rooms.id = room_memberships.room_id
+      INNER JOIN projects ON projects.id = rooms.project_id
+      WHERE room_memberships.user_id = $1
+        AND room_memberships.revoked_at IS NULL
+        AND rooms.status = 'active'
+        AND projects.status = 'active'`;
     const params: unknown[] = [userId];
     if (tenantId) {
-      sql += ` AND EXISTS (SELECT 1 FROM rooms r WHERE r.id = room_memberships.room_id AND r.project_id IN (SELECT id FROM projects WHERE tenant_id = $2))`;
+      sql += ` AND projects.tenant_id = $2`;
       params.push(tenantId);
     }
     const { rows } = await this.query(sql, params);
@@ -134,6 +145,23 @@ export function createPostgresAuthorizationProvider(cfg?: DbConfig): PostgresAut
   const pool = new pg.Pool({ connectionString });
   pgPool = pool;
   return new PostgresAuthorizationProvider((sql, params) => pool.query(sql, params));
+}
+
+/**
+ * Looks up a document's owning project_id and tenant_id from the documents
+ * table. Used by document-service to enforce data-scope against the document's
+ * actual project before any file operation. Returns null when the document does
+ * not exist.
+ */
+export async function documentOwnership(documentId: string): Promise<{ projectId: string; tenantId: string } | null> {
+  const pool = pgPool;
+  if (!pool) return null;
+  const { rows } = await pool.query(
+    `SELECT project_id, tenant_id FROM documents WHERE id = $1`,
+    [documentId],
+  );
+  if (!rows.length) return null;
+  return { projectId: String(rows[0].project_id), tenantId: String(rows[0].tenant_id) };
 }
 
 /**
