@@ -5,75 +5,72 @@ import {
   inRoomScope,
   accessibleProjects,
   accessibleRooms,
-  membershipRegistry,
+  setMembership,
+  clearMemberships,
   projectIdFromPath,
 } from '../dist/index.js';
 
-test('data-scope: empty membershipRegistry blocks project-scoped routes for non-owner roles', () => {
-  // Clear any pre-existing entries
-  membershipRegistry.clear();
+test('data-scope: empty membershipRegistry blocks project-scoped routes for non-owner roles', async () => {
+  clearMemberships();
 
-  // Customer with empty membershipRegistry → no access to any project
-  assert.equal(inProjectScope('Customer', 'user_cust_1', undefined, 'proj_123'), false);
-  assert.equal(inRoomScope('Customer', 'user_cust_1', undefined, 'room_456'), false);
+  assert.equal(await inProjectScope('Customer', 'user_cust_1', undefined, 'proj_123'), false);
+  assert.equal(await inRoomScope('Customer', 'user_cust_1', undefined, 'room_456'), false);
 
-  // Worker/Technician with empty membershipRegistry → no access
-  assert.equal(inProjectScope('Worker/Technician', 'user_worker_1', undefined, 'proj_123'), false);
-  assert.equal(inRoomScope('Worker/Technician', 'user_worker_1', undefined, 'room_456'), false);
+  assert.equal(await inProjectScope('Worker/Technician', 'user_worker_1', undefined, 'proj_123'), false);
+  assert.equal(await inRoomScope('Worker/Technician', 'user_worker_1', undefined, 'room_456'), false);
 
-  // Engineer/Project Manager with empty membershipRegistry → no access
-  assert.equal(inProjectScope('Engineer/Project Manager', 'user_eng_1', undefined, 'proj_123'), false);
-  assert.equal(inRoomScope('Engineer/Project Manager', 'user_eng_1', undefined, 'room_456'), false);
+  assert.equal(await inProjectScope('Engineer/Project Manager', 'user_eng_1', undefined, 'proj_123'), false);
+  assert.equal(await inRoomScope('Engineer/Project Manager', 'user_eng_1', undefined, 'room_456'), false);
 });
 
-test('data-scope: Owner/Super Admin bypasses data-scope (company-wide)', () => {
-  membershipRegistry.clear();
+test('data-scope: Owner/Super Admin bypasses data-scope (company-wide)', async () => {
+  clearMemberships();
 
-  assert.equal(inProjectScope('Owner/Super Admin', 'user_owner_1', undefined, 'proj_123'), true);
-  assert.equal(inRoomScope('Owner/Super Admin', 'user_owner_1', undefined, 'room_456'), true);
-  // even for projects/rooms not in registry
-  assert.equal(inProjectScope('Owner/Super Admin', 'user_owner_1', undefined, 'any_project'), true);
-  assert.equal(inRoomScope('Owner/Super Admin', 'user_owner_1', undefined, 'any_room'), true);
+  assert.equal(await inProjectScope('Owner/Super Admin', 'user_owner_1', undefined, 'proj_123'), true);
+  assert.equal(await inRoomScope('Owner/Super Admin', 'user_owner_1', undefined, 'room_456'), true);
+  assert.equal(await inProjectScope('Owner/Super Admin', 'user_owner_1', undefined, 'any_project'), true);
+  assert.equal(await inRoomScope('Owner/Super Admin', 'user_owner_1', undefined, 'any_room'), true);
 });
 
-test('data-scope: General Manager bypasses data-scope (company-wide)', () => {
-  membershipRegistry.clear();
+test('data-scope: General Manager bypasses data-scope (company-wide)', async () => {
+  clearMemberships();
 
-  assert.equal(inProjectScope('General Manager', 'user_gm_1', undefined, 'proj_123'), true);
-  assert.equal(inRoomScope('General Manager', 'user_gm_1', undefined, 'room_456'), true);
+  assert.equal(await inProjectScope('General Manager', 'user_gm_1', undefined, 'proj_123'), true);
+  assert.equal(await inRoomScope('General Manager', 'user_gm_1', undefined, 'room_456'), true);
 });
 
-test('data-scope: membershipRegistry grants access to specific projects/rooms', () => {
-  membershipRegistry.clear();
-  membershipRegistry.set('user_cust_1', { projects: ['proj_123', 'proj_456'], rooms: ['room_789'] });
+test('data-scope: membershipRegistry grants access to specific projects/rooms', async () => {
+  clearMemberships();
+  setMembership('user_cust_1', ['proj_123', 'proj_456'], ['room_789']);
 
-  assert.equal(inProjectScope('Customer', 'user_cust_1', undefined, 'proj_123'), true);
-  assert.equal(inProjectScope('Customer', 'user_cust_1', undefined, 'proj_456'), true);
-  assert.equal(inProjectScope('Customer', 'user_cust_1', undefined, 'proj_999'), false);
+  assert.equal(await inProjectScope('Customer', 'user_cust_1', undefined, 'proj_123'), true);
+  assert.equal(await inProjectScope('Customer', 'user_cust_1', undefined, 'proj_456'), true);
+  assert.equal(await inProjectScope('Customer', 'user_cust_1', undefined, 'proj_999'), false);
 
-  assert.equal(inRoomScope('Customer', 'user_cust_1', undefined, 'room_789'), true);
-  assert.equal(inRoomScope('Customer', 'user_cust_1', undefined, 'room_999'), false);
+  assert.equal(await inRoomScope('Customer', 'user_cust_1', undefined, 'room_789'), true);
+  assert.equal(await inRoomScope('Customer', 'user_cust_1', undefined, 'room_999'), false);
 });
 
-test('data-scope: accessibleProjects returns null for Owner/Super Admin and General Manager', () => {
-  membershipRegistry.clear();
-  membershipRegistry.set('user_owner_1', { projects: ['only_this'] });
+test('data-scope: accessibleProjects returns null for Owner/Super Admin and General Manager', async () => {
+  clearMemberships();
+  setMembership('user_owner_1', ['only_this']);
 
-  assert.equal(accessibleProjects('Owner/Super Admin', 'user_owner_1', undefined), null);
-  assert.equal(accessibleProjects('General Manager', 'user_gm_1', undefined), null);
-  // Non-owner returns a Set (may be empty)
-  assert.ok(accessibleProjects('Customer', 'user_cust_1', undefined) instanceof Set);
-  assert.ok(accessibleProjects('Customer', 'user_cust_1', undefined).size === 0);
+  assert.equal(await accessibleProjects('Owner/Super Admin', 'user_owner_1', undefined), null);
+  assert.equal(await accessibleProjects('General Manager', 'user_gm_1', undefined), null);
+  const customerScope = await accessibleProjects('Customer', 'user_cust_1', undefined);
+  assert.ok(customerScope instanceof Set);
+  assert.ok(customerScope.size === 0);
 });
 
-test('data-scope: accessibleRooms returns null for Owner/Super Admin and General Manager', () => {
-  membershipRegistry.clear();
-  membershipRegistry.set('user_owner_1', { rooms: ['only_this'] });
+test('data-scope: accessibleRooms returns null for Owner/Super Admin and General Manager', async () => {
+  clearMemberships();
+  setMembership('user_owner_1', [], ['only_this']);
 
-  assert.equal(accessibleRooms('Owner/Super Admin', 'user_owner_1', undefined), null);
-  assert.equal(accessibleRooms('General Manager', 'user_gm_1', undefined), null);
-  assert.ok(accessibleRooms('Customer', 'user_cust_1', undefined) instanceof Set);
-  assert.ok(accessibleRooms('Customer', 'user_cust_1', undefined).size === 0);
+  assert.equal(await accessibleRooms('Owner/Super Admin', 'user_owner_1', undefined), null);
+  assert.equal(await accessibleRooms('General Manager', 'user_gm_1', undefined), null);
+  const customerScope = await accessibleRooms('Customer', 'user_cust_1', undefined);
+  assert.ok(customerScope instanceof Set);
+  assert.ok(customerScope.size === 0);
 });
 
 test('data-scope: projectIdFromPath extracts project id from core routes', () => {

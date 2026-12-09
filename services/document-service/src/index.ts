@@ -2,6 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DbAuthorizationManager, InMemoryAuthorizationProvider, createPostgresAuthorizationProvider } from '@enterprise/shared-db';
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4004;
 const SERVICE = 'document-service';
@@ -140,35 +141,44 @@ function knownDocumentRoute(method: string, pathname: string): boolean {
   return false;
 }
 
-// ---------------------------------------------------------------- Data-scope (ABAC) — provider-neutral placeholder
-// Membership registry: userId -> accessible project/room ids.
-// Replace with a DB-backed lookup in Phase 2. Owner/Super Admin + General Manager are
-// company-wide (null = all projects/rooms). Returns are RLS-ready filter sets.
-export interface Membership { projects: string[]; rooms: string[]; }
-export const membershipRegistry = new Map<string, Membership>();
+// ---------------------------------------------------------------- Data-scope (ABAC) — DB-backed provider
+// Owner/Super Admin + General Manager are company-wide (null = all projects/rooms).
+// Any DB/backend failure fails closed (empty set) so access is never granted on error.
+// pg is an optional dependency; when unavailable we fall back to an in-memory provider
+// so the service can still start and run in tests / local development.
+const provider = createPostgresAuthorizationProvider() ?? new InMemoryAuthorizationProvider();
+export const dataScope = new DbAuthorizationManager(provider);
+
+// Exported for tests and for the migration path: set in-memory memberships when no DB exists.
+export function setMembership(userId: string, projects: string[], rooms: string[]): void {
+  if (provider instanceof InMemoryAuthorizationProvider) {
+    provider.setMembership(userId, projects, rooms);
+  }
+}
+export function clearMemberships(): void {
+  if (provider instanceof InMemoryAuthorizationProvider) {
+    provider.clear();
+  }
+}
 
 // null => company-wide (all), otherwise the set of accessible project ids.
-export function accessibleProjects(role: string, userId: string, tenantId?: string): Set<string> | null {
-  if (role === 'Owner/Super Admin' || role === 'General Manager') return null;
-  const m = membershipRegistry.get(userId);
-  return m ? new Set(m.projects) : new Set();
+export async function accessibleProjects(role: string, userId: string, tenantId?: string): Promise<Set<string> | null> {
+  return dataScope.accessibleProjects(role, userId, tenantId);
 }
 
 // null => company-wide (all), otherwise the set of accessible room ids.
-export function accessibleRooms(role: string, userId: string, tenantId?: string): Set<string> | null {
-  if (role === 'Owner/Super Admin' || role === 'General Manager') return null;
-  const m = membershipRegistry.get(userId);
-  return m ? new Set(m.rooms) : new Set();
+export async function accessibleRooms(role: string, userId: string, tenantId?: string): Promise<Set<string> | null> {
+  return dataScope.accessibleRooms(role, userId, tenantId);
 }
 
-export function inProjectScope(role: string, userId: string, tenantId: string | undefined, projectId: string): boolean {
-  const scope = accessibleProjects(role, userId, tenantId);
+export async function inProjectScope(role: string, userId: string, tenantId: string | undefined, projectId: string): Promise<boolean> {
+  const scope = await dataScope.accessibleProjects(role, userId, tenantId);
   if (scope === null) return true;
   return scope.has(projectId);
 }
 
-export function inRoomScope(role: string, userId: string, tenantId: string | undefined, roomId: string): boolean {
-  const scope = accessibleRooms(role, userId, tenantId);
+export async function inRoomScope(role: string, userId: string, tenantId: string | undefined, roomId: string): Promise<boolean> {
+  const scope = await dataScope.accessibleRooms(role, userId, tenantId);
   if (scope === null) return true;
   return scope.has(roomId);
 }
@@ -240,7 +250,7 @@ const server = http.createServer(async (req: http.IncomingMessage, res: http.Ser
 
     // --- Data-scope enforcement (ABAC) for project-scoped routes ---
     const projectId = projectIdFromPath(pathname);
-    if (projectId && !inProjectScope(payload.role ?? '', payload.sub ?? '', payload.tenantId, projectId)) {
+    if (projectId && !(await inProjectScope(payload.role ?? '', payload.sub ?? '', payload.tenantId, projectId))) {
       json(res, 403, { error: { code: 'FORBIDDEN', message: 'project not in user data scope' } }, getCorrelationId(req));
       return;
     }

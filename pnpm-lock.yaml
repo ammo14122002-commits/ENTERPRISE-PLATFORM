@@ -169,12 +169,20 @@ importers:
         version: 5.9.3
 
   services/core-service:
+    dependencies:
+      '@enterprise/shared-db':
+        specifier: workspace:*
+        version: link:../../packages/shared-db
     devDependencies:
       typescript:
         specifier: ^5.6.2
         version: 5.9.3
 
   services/document-service:
+    dependencies:
+      '@enterprise/shared-db':
+        specifier: workspace:*
+        version: link:../../packages/shared-db
     devDependencies:
       typescript:
         specifier: ^5.6.2

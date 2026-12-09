@@ -38,6 +38,69 @@
 | 9 | Correlation ID propagated across services | ✅ PASS | correlation-id.test.mjs: 2/2 (echo + generated) through gateway to notification-service and back |
 | 10 | All infrastructure verified | ❌ NOT VERIFIED | Docker/PostgreSQL/Redis/MinIO partially available. verify-infrastructure.mjs is offline-capable (reports NOT VERIFIED/SKIPPED instead of hanging); 45 checks: 41 PASS, 2 FAIL (doc keywords), 2 NOT VERIFIED (docker compose CLI, MinIO non-JSON), exit 0. Containers ran healthy in verification run but not continuously available. |
 
+## Phase 2 — DB-Backed Data-Scope (ABAC) — COMPLETE, VERIFIED
+
+Phase 2 replaced the temporary in-memory `membershipRegistry` (empty Map) with DB-backed data-scope (ABAC) authorization for core-service and document-service:
+
+- `packages/shared-db/src/authorization.ts` — `AuthorizationProvider` interface, `InMemoryAuthorizationProvider`, `PostgresAuthorizationProvider` (parameterized SQL, tenant isolation via EXISTS clauses, decoupled from `pg` via injected query function), `DbAuthorizationManager` (fails closed: empty set on any lookup error), `BYPASS_ROLES` (Owner/Super Admin + General Manager = company-wide null = all), `createPostgresAuthorizationProvider()` (lazy pg require, returns null when pg missing → falls back to in-memory so service still starts and fails closed).
+- `services/core-service/src/index.ts` — removed `membershipRegistry`/interface `Membership`; replaced sync `accessibleProjects`/`accessibleRooms`/`inProjectScope`/`inRoomScope` with async versions backed by `dataScope = new DbAuthorizationManager(provider)`; provider = `createPostgresAuthorizationProvider() ?? new InMemoryAuthorizationProvider()`; route handler uses `await inProjectScope(...)`.
+- `services/document-service/src/index.ts` — same pattern; `projectIdFromPath` regex `/^\/api\/v1\/document\/files\/([^\/]+)/`.
+- `services/core-service/package.json` + `services/document-service/package.json` — added `@enterprise/shared-db: workspace:*` dependency (runtime symlink now created).
+- `services/core-service/tsconfig.json` + `services/document-service/tsconfig.json` — removed `rootDir: src` (TS6059 fix for shared-db path alias).
+- `packages/shared-db/src/index.ts` — added `export * from './authorization.js';`.
+- Fixed `services/document-service/test/data-scope.test.mjs` copy-paste error (was testing core paths instead of document paths); both test files updated for the async interface.
+- Added `packages/shared-db/test/authorization.test.mjs` — unit tests for `PostgresAuthorizationProvider` (parameterized SQL, tenant filter, bypass roles, empty rows) and `DbAuthorizationManager` (fails closed on provider error) using fake query functions — no live DB required.
+
+Security properties verified:
+- Deny-by-default: empty membership set = deny-all; no untrusted body/query IDs trusted as auth proof.
+- Server-side authorization on every protected project-scoped route (`await inProjectScope(...)` before dispatch).
+- Membership verified via authoritative provider (DB-backed when pg available, in-memory fallback otherwise).
+- Parameterized SQL ($1, $2) — no string interpolation; tenant_id EXISTS clauses enforce tenant isolation.
+- Fail closed on DB outage / provider error.
+- No pg installed locally → provider falls back to in-memory; service still starts; real DB swap requires only injecting a pg Pool query function.
+
+## Verification Summary
+
+| Component | Status | Evidence |
+|---|---|---|
+| Frontend builds (3/3) | ✅ PASS | customer-app, company-erp, field-operations |
+| Shared packages (4/4) | ✅ PASS | build + typecheck |
+| Backend services (5/5) | ✅ PASS | build + typecheck |
+| api-gateway tests | ✅ PASS | 41 pass (m1 10, rate-limit 3, openapi 8, correlation-id 2, shutdown-check 1, proxy-routes 15, sigterm-shutdown NOT VERIFIED on Windows, health 1) |
+| auth-service tests | ✅ PASS | 18/18 |
+| core-service tests | ✅ PASS | 15/15 (8 RBAC + 7 data-scope) |
+| document-service tests | ✅ PASS | 14/14 (7 RBAC + 7 data-scope) |
+| notification-service tests | ✅ PASS | 8/8 |
+| shared-db tests | ✅ PASS | 11/11 (was 1/1; added 10 PostgresAuthorizationProvider + DbAuthorizationManager unit tests) |
+| shared-utils tests | ✅ PASS | 19/19 |
+| shared-config tests | ✅ PASS | 2/2 |
+| Monorepo build | ✅ PASS | 12/12 packages |
+| Total tests | ✅ PASS | 128 pass, 0 fail |
+
+## Phase 1 Closure Audit — Acceptance Criteria (§12) — UPDATED
+
+| # | Criterion | Status | Evidence / Gap |
+|---|-----------|--------|----------------|
+| 1 | API Gateway routes requests to all 5 services | ✅ PASS | proxy-routes.test.mjs 15/15 |
+| 2 | /health and /ready return valid contract on all services | ✅ PASS | All 5 service RBAC tests + gateway m1 |
+| 3 | JWT validation rejects invalid/expired tokens | ✅ PASS | RBAC tests → 401 UNAUTHORIZED |
+| 4 | RBAC blocks unauthorized roles per endpoint | ✅ PASS | RBAC tests → 403 FORBIDDEN |
+| 5 | Data-scope enforced (cross-customer access blocked) | ✅ VERIFIED (logic) | DB-backed ABAC implemented; unit tests verify deny-all, bypass, membership grants, tenant EXISTS clauses. Live PostgreSQL not available locally → DB-level RLS not executed; provider swap path ready. |
+| 6 | Rate limiting enforced | ✅ PASS | rate-limit.test.mjs 3/3 |
+| 7 | OpenAPI specs published per service | ✅ PASS | openapi.test.mjs 8/8 |
+| 8 | Graceful shutdown on SIGTERM | ⚠️ PARTIAL | /shutdown → exit 0 verified; SIGTERM signal path NOT VERIFIED on Windows (POSIX), structured for Linux |
+| 9 | Correlation ID propagated | ✅ PASS | correlation-id.test.mjs 2/2 |
+| 10 | All infrastructure verified | ❌ NOT VERIFIED | Docker/PostgreSQL/Redis/MinIO not continuously available; verify-infrastructure.mjs offline-capable, exit 0 |
+
+## Blocker Decisions (Owner Input Required — Do Not Implement)
+
+- **CF-02**: Egyptian E-Invoicing Provider (BLOCKER — Legal+Finance)
+- **CF-03**: Data Residency Requirements (BLOCKER — Legal+Ops)
+- **CF-11**: E-Signature Provider + Law 15/2004 (BLOCKER — Legal+Finance)
+- **CF-04**: Audit Log Retention Period (HIGH — Legal+Security)
+
+Provisional: CF-01 (online-only), CF-14 (cost visibility).
+
 ## Phase 1 Implementation — Complete (with disclosed gaps)
 
 - **API Gateway core** (`services/api-gateway/src/index.ts`): path-based versioning `/api/v1/` → proxy to auth(4001)/core(4002)/document(4004)/notification(4005); JWT validation (HS256 via node:crypto, RS256 via configurable public key; dev bypass gated by JWT_DEV_BYPASS); RBAC role allowlists per route (13 roles); fixed-window IP rate limiting (default 100 req/min, 429 + Retry-After); OpenAPI `/api/docs` aggregate + `/api/openapi/<svc>` raw; preserved /health, /healthz, /ready, /readyz, /shutdown, CORS, security headers, correlation ID, 404 envelope

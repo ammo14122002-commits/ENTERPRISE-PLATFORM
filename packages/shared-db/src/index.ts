@@ -11,3 +11,5 @@ export function defaultDbConfig(): DbConfig {
     password: process.env.PGPASSWORD ?? 'enterprise',
   };
 }
+
+export * from './authorization.js';
