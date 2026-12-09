@@ -136,10 +136,18 @@ function startServer() {
 }
 
 // Test through direct provider calls (bypass HTTP) for precise data-scope assertions.
-import { createPostgresAuthorizationProvider, DbAuthorizationManager, defaultDbConfig } from '@enterprise/shared-db';
+import { createPostgresAuthorizationProvider, DbAuthorizationManager } from '@enterprise/shared-db';
+
+const testDbConfig = {
+  host: 'localhost',
+  port: 5432,
+  database: 'enterprise_test',
+  user: 'enterprise',
+  password: 'enterprise',
+};
 
 test('PG data-scope: active membership grants access to project', async () => {
-  const provider = createPostgresAuthorizationProvider(defaultDbConfig());
+  const provider = createPostgresAuthorizationProvider(testDbConfig);
   assert.ok(provider);
   const manager = new DbAuthorizationManager(provider);
   const scope = await manager.accessibleProjects('Customer', 'cust-a-1', undefined);
@@ -149,14 +157,14 @@ test('PG data-scope: active membership grants access to project', async () => {
 });
 
 test('PG data-scope: revoked membership denies access', async () => {
-  const provider = createPostgresAuthorizationProvider(defaultDbConfig());
+  const provider = createPostgresAuthorizationProvider(testDbConfig);
   const manager = new DbAuthorizationManager(provider);
   const scope = await manager.accessibleProjects('Customer', 'cust-a-1', undefined);
   assert.ok(!scope.has('00000000-1111-0000-0000-000000000003'), 'cust-a-1 should NOT access revoked project');
 });
 
 test('PG data-scope: cross-tenant denial (Tenant A customer cannot see Tenant B project)', async () => {
-  const provider = createPostgresAuthorizationProvider(defaultDbConfig());
+  const provider = createPostgresAuthorizationProvider(testDbConfig);
   const manager = new DbAuthorizationManager(provider);
   // cust-b-1 accesses Tenant B project (member) -> allowed.
   const scopeB = await manager.accessibleProjects('Customer', 'cust-b-1', undefined);
@@ -167,21 +175,21 @@ test('PG data-scope: cross-tenant denial (Tenant A customer cannot see Tenant B 
 });
 
 test('PG data-scope: Owner/Super Admin bypasses (company-wide null)', async () => {
-  const provider = createPostgresAuthorizationProvider(defaultDbConfig());
+  const provider = createPostgresAuthorizationProvider(testDbConfig);
   const manager = new DbAuthorizationManager(provider);
   const scope = await manager.accessibleProjects('Owner/Super Admin', 'owner-a-1', undefined);
   assert.equal(scope, null, 'Owner/Super Admin gets company-wide null scope');
 });
 
 test('PG data-scope: General Manager bypasses (company-wide null)', async () => {
-  const provider = createPostgresAuthorizationProvider(defaultDbConfig());
+  const provider = createPostgresAuthorizationProvider(testDbConfig);
   const manager = new DbAuthorizationManager(provider);
   const scope = await manager.accessibleProjects('General Manager', 'gm-b-1', undefined);
   assert.equal(scope, null, 'General Manager gets company-wide null scope');
 });
 
 test('PG data-scope: tenant filter restricts to tenant', async () => {
-  const provider = createPostgresAuthorizationProvider(defaultDbConfig());
+  const provider = createPostgresAuthorizationProvider(testDbConfig);
   const manager = new DbAuthorizationManager(provider);
   // cust-a-1 with tenantId filter = Tenant A should see proj-a-1 but not proj-b-1.
   const scope = await manager.accessibleProjects('Customer', 'cust-a-1', '00000000-0000-0000-0000-00000000000a');

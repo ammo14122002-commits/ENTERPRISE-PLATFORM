@@ -14,7 +14,11 @@ function rowsOf(...rows) {
 // ---------- accessibleProjects ----------
 test('PostgresAuthorizationProvider.accessibleProjects: returns project ids from query rows', async () => {
   const provider = makeProvider(async (sql, params) => {
-    assert.equal(sql, 'SELECT project_id FROM project_memberships WHERE user_id = $1');
+    assert.ok(sql.includes('SELECT project_memberships.project_id FROM project_memberships'));
+    assert.ok(sql.includes('INNER JOIN projects ON projects.id = project_memberships.project_id'));
+    assert.ok(sql.includes('WHERE project_memberships.user_id = $1'));
+    assert.ok(sql.includes("AND project_memberships.revoked_at IS NULL"));
+    assert.ok(sql.includes("AND projects.status = 'active'"));
     assert.deepEqual(params, ['u1']);
     return rowsOf({ project_id: 'p1' }, { project_id: 'p2' });
   });
@@ -40,9 +44,9 @@ test('PostgresAuthorizationProvider.accessibleProjects: bypass roles return null
   assert.equal(called, false);
 });
 
-test('PostgresAuthorizationProvider.accessibleProjects: tenant filter adds EXISTS clause and param', async () => {
+test('PostgresAuthorizationProvider.accessibleProjects: tenant filter adds tenant_id clause and param', async () => {
   const provider = makeProvider(async (sql, params) => {
-    assert.ok(sql.includes('AND EXISTS (SELECT 1 FROM projects p WHERE p.id = project_memberships.project_id AND p.tenant_id = $2)'));
+    assert.ok(sql.includes('AND projects.tenant_id = $2'));
     assert.deepEqual(params, ['u1', 't1']);
     return rowsOf({ project_id: 'p1' });
   });
@@ -54,7 +58,13 @@ test('PostgresAuthorizationProvider.accessibleProjects: tenant filter adds EXIST
 // ---------- accessibleRooms ----------
 test('PostgresAuthorizationProvider.accessibleRooms: returns room ids from query rows', async () => {
   const provider = makeProvider(async (sql, params) => {
-    assert.equal(sql, 'SELECT room_id FROM room_memberships WHERE user_id = $1');
+    assert.ok(sql.includes('SELECT room_memberships.room_id FROM room_memberships'));
+    assert.ok(sql.includes('INNER JOIN rooms ON rooms.id = room_memberships.room_id'));
+    assert.ok(sql.includes('INNER JOIN projects ON projects.id = rooms.project_id'));
+    assert.ok(sql.includes('WHERE room_memberships.user_id = $1'));
+    assert.ok(sql.includes("AND room_memberships.revoked_at IS NULL"));
+    assert.ok(sql.includes("AND rooms.status = 'active'"));
+    assert.ok(sql.includes("AND projects.status = 'active'"));
     assert.deepEqual(params, ['u1']);
     return rowsOf({ room_id: 'r1' }, { room_id: 'r2' });
   });
@@ -79,9 +89,9 @@ test('PostgresAuthorizationProvider.accessibleRooms: bypass roles return null wi
   assert.equal(called, false);
 });
 
-test('PostgresAuthorizationProvider.accessibleRooms: tenant filter adds EXISTS clause and param', async () => {
+test('PostgresAuthorizationProvider.accessibleRooms: tenant filter adds tenant_id clause and param', async () => {
   const provider = makeProvider(async (sql, params) => {
-    assert.ok(sql.includes('AND EXISTS (SELECT 1 FROM rooms r WHERE r.id = room_memberships.room_id AND r.project_id IN (SELECT id FROM projects WHERE tenant_id = $2))'));
+    assert.ok(sql.includes('AND projects.tenant_id = $2'));
     assert.deepEqual(params, ['u1', 't1']);
     return rowsOf({ room_id: 'r1' });
   });

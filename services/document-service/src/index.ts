@@ -115,9 +115,16 @@ function allowedRolesFor(method: string, path: string): RoleList {
   for (const [pattern, roles] of Object.entries(DOCUMENT_ROUTE_ROLES)) {
     const [pMethod, pPath] = pattern.split(' ', 2);
     if (pMethod !== method) continue;
-    if (pPath.endsWith('/*') && path.startsWith(pPath.slice(0, -1))) return roles;
+    if (matchPathPattern(pPath, path)) return roles;
   }
   return ['authenticated']; // default: any authenticated caller
+}
+
+// Matches path patterns with * as a single-segment wildcard (e.g., "/api/v1/document/files/*/url").
+function matchPathPattern(pattern: string, path: string): boolean {
+  if (!pattern.includes('*')) return false;
+  const regex = '^' + pattern.split('*').map(seg => seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^/]+') + '$';
+  return new RegExp(regex).test(path);
 }
 
 function roleAllowed(payload: JwtPayload | undefined, allowed: RoleList): boolean {
@@ -137,7 +144,7 @@ function knownDocumentRoute(method: string, pathname: string): boolean {
   for (const pattern of Object.keys(DOCUMENT_ROUTE_ROLES)) {
     const [pMethod, pPath] = pattern.split(' ', 2);
     if (pMethod !== method) continue;
-    if (pPath.endsWith('/*') && pathname.startsWith(pPath.slice(0, -1))) return true;
+    if (matchPathPattern(pPath, pathname)) return true;
   }
   return false;
 }
