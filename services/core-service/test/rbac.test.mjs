@@ -18,7 +18,7 @@ function signToken(payload) {
 
 test.before(async () => {
   serverProc = spawn('node', ['dist/index.js'], {
-    env: { ...process.env, PORT: String(PORT), JWT_SECRET },
+    env: { ...process.env, PORT: String(PORT), JWT_SECRET, NODE_ENV: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await new Promise((resolve) => setTimeout(resolve, 1200));

@@ -2,7 +2,8 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DbAuthorizationManager, InMemoryAuthorizationProvider, createPostgresAuthorizationProvider } from '@enterprise/shared-db';
+import type { AuthorizationProvider } from '@enterprise/shared-db';
+import { DbAuthorizationManager, InMemoryAuthorizationProvider, createPostgresAuthorizationProvider, closePgPool as closeSharedPgPool } from '@enterprise/shared-db';
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4002;
 const SERVICE = 'core-service';
@@ -137,9 +138,25 @@ function roleAllowed(payload: JwtPayload | undefined, allowed: RoleList): boolea
 // ---------------------------------------------------------------- Data-scope (ABAC) — DB-backed provider
 // Owner/Super Admin + General Manager are company-wide (null = all projects/rooms).
 // Any DB/backend failure fails closed (empty set) so access is never granted on error.
-// pg is an optional dependency; when unavailable we fall back to an in-memory provider
-// so the service can still start and run in tests / local development.
-const provider = createPostgresAuthorizationProvider() ?? new InMemoryAuthorizationProvider();
+//
+// Provider selection:
+//   - NODE_ENV=test: in-memory provider (deterministic, offline unit tests).
+//   - NODE_ENV=production: pg-backed provider REQUIRED; no silent fallback —
+//     the service refuses to start without real data-scope authorization.
+//   - otherwise: pg-backed provider if pg is installed, else in-memory.
+const pgProvider = createPostgresAuthorizationProvider();
+let provider: AuthorizationProvider;
+if (process.env.NODE_ENV === 'test') {
+  provider = new InMemoryAuthorizationProvider();
+} else if (pgProvider) {
+  provider = pgProvider;
+} else if (process.env.NODE_ENV === 'production') {
+  throw new Error('[core-service] PostgreSQL authorization provider unavailable and NODE_ENV=production: refusing to start without real data-scope authorization (no silent in-memory fallback). Set PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD or run with NODE_ENV != production.');
+} else {
+  // eslint-disable-next-line no-console
+  console.warn('[core-service] pg unavailable and NODE_ENV != production: falling back to in-memory authorization provider (data-scope NOT DB-backed).');
+  provider = new InMemoryAuthorizationProvider();
+}
 export const dataScope = new DbAuthorizationManager(provider);
 
 // Exported for tests and for the migration path: set in-memory memberships when no DB exists.
@@ -152,6 +169,11 @@ export function clearMemberships(): void {
   if (provider instanceof InMemoryAuthorizationProvider) {
     provider.clear();
   }
+}
+
+// Close the pg Pool on graceful shutdown so connections are released.
+export async function closePgPool(): Promise<boolean> {
+  return closeSharedPgPool();
 }
 
 // null => company-wide (all), otherwise the set of accessible project ids.

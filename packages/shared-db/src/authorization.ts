@@ -18,6 +18,11 @@ export function defaultDbConfig(): DbConfig {
   };
 }
 
+// Singleton pg Pool created by createPostgresAuthorizationProvider, used for
+// graceful shutdown (close on SIGTERM/SIGINT). Exported so services can wire it
+// into their process-exit handlers.
+export let pgPool: { end: () => Promise<void> } | null = null;
+
 // Roles that bypass project/room data scope entirely (company-wide access).
 const BYPASS_ROLES = new Set(['Owner/Super Admin', 'General Manager']);
 
@@ -106,19 +111,42 @@ export class PostgresAuthorizationProvider implements AuthorizationProvider {
 
 /**
  * Builds a real PostgresAuthorizationProvider backed by a pg Pool. Returns null
- * when the `pg` package is not installed so the service can still start and fail
- * closed via the in-memory provider instead of crashing on import.
+ * when the `pg` package is not installed (e.g. tests / local dev without pg) so
+ * callers can choose an in-memory provider explicitly. When pg IS installed the
+ * returned provider is backed by a real pg Pool registered on `pgPool`.
+ *
+ * The created Pool is registered on the exported `pgPool` so services can call
+ * `closePgPool()` on SIGTERM/SIGINT for graceful shutdown.
+ *
+ * Fail-closed behavior (no silent in-memory fallback in production) is enforced
+ * by the service entry points: they must refuse to start in production when the
+ * pg-backed provider is unavailable.
  */
 export function createPostgresAuthorizationProvider(cfg?: DbConfig): PostgresAuthorizationProvider | null {
-  let pg: { Pool: new (connectionString: string) => { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> } };
+  let pg: { Pool: new (config: { connectionString: string; }) => { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } };
   try {
-    pg = require('pg') as { Pool: new (connectionString: string) => { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> } };
+    pg = require('pg') as { Pool: new (config: { connectionString: string; }) => { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } };
   } catch {
     return null;
   }
-  const connectionString = buildConnectionString(defaultDbConfig());
-  const pool = new pg.Pool(connectionString);
+  const config = cfg ?? defaultDbConfig();
+  const connectionString = buildConnectionString(config);
+  const pool = new pg.Pool({ connectionString });
+  pgPool = pool;
   return new PostgresAuthorizationProvider((sql, params) => pool.query(sql, params));
+}
+
+/**
+ * Closes the pg Pool registered by createPostgresAuthorizationProvider.
+ * Safe to call multiple times; resolves when the pool has ended.
+ * Returns false if no pool was created.
+ */
+export async function closePgPool(): Promise<boolean> {
+  const pool = pgPool;
+  if (!pool) return false;
+  pgPool = null;
+  await pool.end();
+  return true;
 }
 
 /**
