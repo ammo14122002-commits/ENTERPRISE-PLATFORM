@@ -156,38 +156,132 @@ function defaultDbConfig(): DbConfig {
   };
 }
 
+// Error classification for tenant lookup failures
+export type TenantLookupErrorCode =
+  | 'PG_UNAVAILABLE'        // PostgreSQL pool not initialized or connection failed
+  | 'PG_QUERY_FAILED'       // Query execution failed (timeout, syntax, etc.)
+  | 'USER_NOT_FOUND'        // No user row with given ID
+  | 'USER_INACTIVE'         // User exists but status != 'active'
+  | 'TENANT_MISSING'        // User row has NULL tenant_id (data integrity issue)
+  | 'TENANT_INACTIVE'       // Tenant exists but status != 'active'
+  | 'INVALID_TENANT_ID'     // tenant_id format invalid (not UUID)
+  | 'INTERNAL_AUTH_FAILURE' // Unexpected error during lookup
+  | 'NOT_READY';            // Service not ready (DB not verified)
+
+export class TenantLookupError extends Error {
+  constructor(
+    public readonly code: TenantLookupErrorCode,
+    message: string,
+    public readonly originalError?: Error
+  ) {
+    super(message);
+    this.name = 'TenantLookupError';
+  }
+}
+
 let pgPool: { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } | null = null;
+let pgReady = false; // Readiness gate: true only after successful connectivity verification
 
 async function initPgPool(): Promise<boolean> {
   let pg: { Pool: new (config: { connectionString: string; }) => { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } };
   try {
     pg = require('pg') as { Pool: new (config: { connectionString: string; }) => { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } };
   } catch {
+    pgReady = false;
     return false;
   }
   const config = defaultDbConfig();
   const connectionString = buildConnectionString(config);
   const pool = new pg.Pool({ connectionString });
-  pgPool = pool;
-  return true;
+
+  // Verify actual connectivity with a real query before marking ready
+  try {
+    await pool.query('SELECT 1');
+    // Verify required tables exist (users, tenants)
+    const { rows: tableCheck } = await pool.query(`
+      SELECT table_name FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name IN ('users', 'tenants')
+    `);
+    if (tableCheck.length < 2) {
+      throw new Error('Required tables (users, tenants) not found');
+    }
+    pgPool = pool;
+    pgReady = true;
+    return true;
+  } catch (err) {
+    // Clean up pool on verification failure
+    await pool.end().catch(() => {});
+    pgPool = null;
+    pgReady = false;
+    console.error('[auth-service] PostgreSQL connectivity verification failed:', err);
+    return false;
+  }
 }
 
 async function closePgPool(): Promise<boolean> {
   const pool = pgPool;
   if (!pool) return false;
   pgPool = null;
+  pgReady = false;
   await pool.end();
   return true;
 }
 
-async function getUserTenantId(userId: string): Promise<string | null> {
-  if (!pgPool) return null;
+function isReady(): boolean {
+  return pgReady && pgPool !== null;
+}
+
+async function getUserTenantId(userId: string): Promise<string> {
+  if (!pgPool || !pgReady) {
+    throw new TenantLookupError('NOT_READY', 'PostgreSQL not ready for tenant lookup');
+  }
   try {
-    const { rows } = await pgPool.query(`SELECT tenant_id FROM users WHERE id = $1 AND status = 'active'`, [userId]);
-    if (!rows.length) return null;
-    return String(rows[0].tenant_id);
-  } catch {
-    return null;
+    // Query user with tenant join to verify tenant status in single query
+    const { rows } = await pgPool.query(
+      `SELECT u.tenant_id, u.status as user_status, t.status as tenant_status
+       FROM users u
+       LEFT JOIN tenants t ON u.tenant_id = t.id
+       WHERE u.id = $1`,
+      [userId]
+    );
+
+    if (!rows.length) {
+      throw new TenantLookupError('USER_NOT_FOUND', `User not found: ${userId}`);
+    }
+
+    const row = rows[0];
+
+    if (row.user_status !== 'active') {
+      throw new TenantLookupError('USER_INACTIVE', `User not active: ${userId} (status: ${row.user_status})`);
+    }
+
+    if (row.tenant_id === null || row.tenant_id === undefined) {
+      throw new TenantLookupError('TENANT_MISSING', `User has no tenant_id: ${userId}`);
+    }
+
+    const tenantId = String(row.tenant_id);
+
+    // Validate UUID format
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuidRegex.test(tenantId)) {
+      throw new TenantLookupError('INVALID_TENANT_ID', `Invalid tenant_id format: ${tenantId}`);
+    }
+
+    if (row.tenant_status !== 'active') {
+      throw new TenantLookupError('TENANT_INACTIVE', `Tenant not active: ${tenantId} (status: ${row.tenant_status})`);
+    }
+
+    return tenantId;
+  } catch (err) {
+    if (err instanceof TenantLookupError) {
+      throw err;
+    }
+    // Classify PG errors
+    const pgError = err as Error & { code?: string };
+    if (pgError.code === 'ECONNREFUSED' || pgError.code === 'ENOTFOUND' || pgError.code === 'ETIMEDOUT') {
+      throw new TenantLookupError('PG_UNAVAILABLE', 'PostgreSQL connection unavailable', pgError);
+    }
+    throw new TenantLookupError('PG_QUERY_FAILED', 'PostgreSQL query failed', pgError);
   }
 }
 
@@ -261,6 +355,7 @@ async function validateCredentials(username: string, password: string): Promise<
   emailVerified?: boolean;
   lockedUntil?: number;
   error?: string;
+  tenantLookupErrorCode?: TenantLookupErrorCode;
 }> {
   if (!username || !password) return { ok: false, error: 'missing credentials' };
   const credential = getCredentialByUsername(username);
@@ -289,13 +384,42 @@ async function validateCredentials(username: string, password: string): Promise<
   if (credential.status !== 'active') credential.status = 'active';
 
   // Look up tenantId from authoritative database (never trust in-memory or client-provided value)
-  const tenantId = await getUserTenantId(credential.userId);
+  // Fail closed: any tenant lookup error results in auth failure
+  let tenantId: string;
+  try {
+    tenantId = await getUserTenantId(credential.userId);
+  } catch (err) {
+    if (err instanceof TenantLookupError) {
+      logSecurityEvent('login_tenant_lookup_failed', {
+        userId: credential.userId,
+        username,
+        ip: 'unknown', // ip not available here, will be added by caller
+        correlationId: 'unknown',
+        detail: { code: err.code, message: err.message }
+      });
+      return {
+        ok: false,
+        error: 'tenant lookup failed',
+        userId: credential.userId,
+        tenantLookupErrorCode: err.code
+      };
+    }
+    // Unexpected error - fail closed
+    logSecurityEvent('login_tenant_lookup_unexpected_error', {
+      userId: credential.userId,
+      username,
+      ip: 'unknown',
+      correlationId: 'unknown',
+      detail: { error: String(err) }
+    });
+    return { ok: false, error: 'internal auth failure', userId: credential.userId, tenantLookupErrorCode: 'INTERNAL_AUTH_FAILURE' };
+  }
 
   return {
     ok: true,
     userId: credential.userId,
     role: credential.role,
-    tenantId: tenantId ?? undefined,
+    tenantId,
     status: credential.status,
     emailVerified: credential.emailVerified,
   };
@@ -532,6 +656,13 @@ async function handleLogin(req: http.IncomingMessage, res: http.ServerResponse):
   const username = String(body.username ?? '').trim();
   const password = String(body.password ?? '');
 
+  // Readiness gate: block login if PostgreSQL not verified
+  if (!isReady()) {
+    logSecurityEvent('login_not_ready', { ip, username, correlationId, detail: { reason: 'PostgreSQL not ready' } });
+    errorJson(res, 503, 'SERVICE_UNAVAILABLE', 'authentication service not ready', correlationId);
+    return;
+  }
+
   // Brute-force gate per IP + per username (checked before credential lookup to avoid user enumeration via timing).
   const ipCheck = bfCheck(`ip:${ip}`, ipBruteForce);
   const userCheck = bfCheck(`user:${username}`, usernameBruteForce);
@@ -604,6 +735,13 @@ async function handleRefresh(req: http.IncomingMessage, res: http.ServerResponse
   const refreshToken = String(body.refresh_token ?? '');
   if (!refreshToken) { errorJson(res, 400, 'INVALID_REQUEST', 'refresh_token required', correlationId); return; }
 
+  // Readiness gate: block refresh if PostgreSQL not verified
+  if (!isReady()) {
+    logSecurityEvent('refresh_not_ready', { ip, correlationId, detail: { reason: 'PostgreSQL not ready' } });
+    errorJson(res, 503, 'SERVICE_UNAVAILABLE', 'authentication service not ready', correlationId);
+    return;
+  }
+
   const entry = refreshTokens.get(refreshToken);
   if (!entry) {
     logSecurityEvent('refresh_unknown_token', { ip, correlationId });
@@ -631,8 +769,6 @@ async function handleRefresh(req: http.IncomingMessage, res: http.ServerResponse
     return;
   }
 
-  // Rotate: mark current used, issue a new refresh token in the same family.
-  entry.used = true;
   const credential = getCredentialByUserId(entry.userId);
   if (!credential || credential.status === 'disabled' || credential.status === 'locked') {
     revokeFamily(entry.familyId);
@@ -642,7 +778,38 @@ async function handleRefresh(req: http.IncomingMessage, res: http.ServerResponse
   }
 
   // Look up current tenantId from authoritative database (never trust in-memory or incoming token)
-  const tenantId = await getUserTenantId(entry.userId);
+  // CRITICAL: Validate tenant BEFORE marking token as used (atomicity requirement)
+  let tenantId: string;
+  try {
+    tenantId = await getUserTenantId(entry.userId);
+  } catch (err) {
+    if (err instanceof TenantLookupError) {
+      logSecurityEvent('refresh_tenant_lookup_failed', { userId: entry.userId, ip, correlationId, detail: { code: err.code, message: err.message } });
+      // Fail closed: do NOT mark token as used, do NOT issue new tokens
+      // Map error codes to appropriate HTTP responses
+      const errorMap: Record<TenantLookupErrorCode, { status: number; code: string; message: string }> = {
+        'NOT_READY': { status: 503, code: 'SERVICE_UNAVAILABLE', message: 'authentication service not ready' },
+        'PG_UNAVAILABLE': { status: 503, code: 'SERVICE_UNAVAILABLE', message: 'tenant lookup unavailable' },
+        'PG_QUERY_FAILED': { status: 500, code: 'INTERNAL_ERROR', message: 'tenant lookup failed' },
+        'USER_NOT_FOUND': { status: 401, code: 'UNAUTHORIZED', message: 'user not found' },
+        'USER_INACTIVE': { status: 403, code: 'ACCOUNT_INACTIVE', message: 'account inactive' },
+        'TENANT_MISSING': { status: 403, code: 'TENANT_MISSING', message: 'tenant assignment missing' },
+        'TENANT_INACTIVE': { status: 403, code: 'TENANT_INACTIVE', message: 'tenant inactive' },
+        'INVALID_TENANT_ID': { status: 500, code: 'INTERNAL_ERROR', message: 'invalid tenant configuration' },
+        'INTERNAL_AUTH_FAILURE': { status: 500, code: 'INTERNAL_ERROR', message: 'internal authentication failure' },
+      };
+      const mapped = errorMap[err.code] || { status: 500, code: 'INTERNAL_ERROR', message: 'internal authentication failure' };
+      errorJson(res, mapped.status, mapped.code, mapped.message, correlationId);
+      return;
+    }
+    // Unexpected error - fail closed
+    logSecurityEvent('refresh_tenant_lookup_unexpected_error', { userId: entry.userId, ip, correlationId, detail: { error: String(err) } });
+    errorJson(res, 500, 'INTERNAL_ERROR', 'internal authentication failure', correlationId);
+    return;
+  }
+
+  // Tenant validation succeeded - NOW mark token as used (atomicity: validate first, then consume)
+  entry.used = true;
 
   const { token: newRefreshToken } = makeRefreshToken(entry.userId, entry.familyId);
   const accessToken = signJwt({ sub: entry.userId, role: credential.role, tenantId });
