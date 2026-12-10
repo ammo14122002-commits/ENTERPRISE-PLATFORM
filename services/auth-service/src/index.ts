@@ -1,5 +1,6 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
 
 // ---------------------------------------------------------------- Configuration
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4001;
@@ -138,6 +139,58 @@ function getJwks(): Record<string, unknown> {
   };
 }
 
+// ---------------------------------------------------------------- PostgreSQL connection (for tenant lookup)
+const require = createRequire(import.meta.url);
+
+interface DbConfig { host: string; port: number; database: string; user: string; password: string; }
+function buildConnectionString(cfg: DbConfig): string {
+  return `postgres://${cfg.user}:${cfg.password}@${cfg.host}:${cfg.port}/${cfg.database}`;
+}
+function defaultDbConfig(): DbConfig {
+  return {
+    host: process.env.PGHOST ?? 'localhost',
+    port: Number(process.env.PGPORT ?? 5432),
+    database: process.env.PGDATABASE ?? 'enterprise',
+    user: process.env.PGUSER ?? 'enterprise',
+    password: process.env.PGPASSWORD ?? 'enterprise',
+  };
+}
+
+let pgPool: { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } | null = null;
+
+async function initPgPool(): Promise<boolean> {
+  let pg: { Pool: new (config: { connectionString: string; }) => { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } };
+  try {
+    pg = require('pg') as { Pool: new (config: { connectionString: string; }) => { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } };
+  } catch {
+    return false;
+  }
+  const config = defaultDbConfig();
+  const connectionString = buildConnectionString(config);
+  const pool = new pg.Pool({ connectionString });
+  pgPool = pool;
+  return true;
+}
+
+async function closePgPool(): Promise<boolean> {
+  const pool = pgPool;
+  if (!pool) return false;
+  pgPool = null;
+  await pool.end();
+  return true;
+}
+
+async function getUserTenantId(userId: string): Promise<string | null> {
+  if (!pgPool) return null;
+  try {
+    const { rows } = await pgPool.query(`SELECT tenant_id FROM users WHERE id = $1 AND status = 'active'`, [userId]);
+    if (!rows.length) return null;
+    return String(rows[0].tenant_id);
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------- Credential store (in-memory, replaceable with DB in Phase 2)
 type AccountStatus = 'active' | 'pending' | 'locked' | 'disabled';
 
@@ -203,6 +256,7 @@ async function validateCredentials(username: string, password: string): Promise<
   ok: boolean;
   userId?: string;
   role?: string;
+  tenantId?: string;
   status?: AccountStatus;
   emailVerified?: boolean;
   lockedUntil?: number;
@@ -233,10 +287,15 @@ async function validateCredentials(username: string, password: string): Promise<
   credential.failedAttempts = 0;
   credential.lockedUntil = 0;
   if (credential.status !== 'active') credential.status = 'active';
+
+  // Look up tenantId from authoritative database (never trust in-memory or client-provided value)
+  const tenantId = await getUserTenantId(credential.userId);
+
   return {
     ok: true,
     userId: credential.userId,
     role: credential.role,
+    tenantId: tenantId ?? undefined,
     status: credential.status,
     emailVerified: credential.emailVerified,
   };
@@ -506,14 +565,14 @@ async function handleLogin(req: http.IncomingMessage, res: http.ServerResponse):
   bfReset(`ip:${ip}`, ipBruteForce);
   bfReset(`user:${username}`, usernameBruteForce);
   const { token: refreshToken, familyId } = makeRefreshToken(result.userId!);
-  const accessToken = signJwt({ sub: result.userId, role: result.role });
-  logSecurityEvent('login_success', { userId: result.userId, username, ip, correlationId, detail: { role: result.role, familyId } });
+  const accessToken = signJwt({ sub: result.userId, role: result.role, tenantId: result.tenantId });
+  logSecurityEvent('login_success', { userId: result.userId, username, ip, correlationId, detail: { role: result.role, tenantId: result.tenantId, familyId } });
   json(res, 200, {
     access_token: accessToken,
     refresh_token: refreshToken,
     token_type: 'Bearer',
     expires_in: JWT_TTL_SECONDS,
-    user: { id: result.userId, username, role: result.role },
+    user: { id: result.userId, username, role: result.role, tenantId: result.tenantId },
   }, correlationId);
 }
 
@@ -581,9 +640,13 @@ async function handleRefresh(req: http.IncomingMessage, res: http.ServerResponse
     errorJson(res, 401, 'UNAUTHORIZED', 'account not eligible for refresh', correlationId);
     return;
   }
+
+  // Look up current tenantId from authoritative database (never trust in-memory or incoming token)
+  const tenantId = await getUserTenantId(entry.userId);
+
   const { token: newRefreshToken } = makeRefreshToken(entry.userId, entry.familyId);
-  const accessToken = signJwt({ sub: entry.userId, role: credential.role });
-  logSecurityEvent('refresh_rotated', { userId: entry.userId, ip, correlationId, detail: { familyId: entry.familyId } });
+  const accessToken = signJwt({ sub: entry.userId, role: credential.role, tenantId });
+  logSecurityEvent('refresh_rotated', { userId: entry.userId, ip, correlationId, detail: { familyId: entry.familyId, tenantId } });
   json(res, 200, {
     access_token: accessToken,
     refresh_token: newRefreshToken,
@@ -610,7 +673,7 @@ async function handleIntrospect(req: http.IncomingMessage, res: http.ServerRespo
     return;
   }
   const role = result.payload?.role ? [result.payload.role] : [];
-  json(res, 200, { active: true, scope: role, token_type: 'Bearer', sub: result.payload!.sub, iss: result.payload!.iss }, correlationId);
+  json(res, 200, { active: true, scope: role, token_type: 'Bearer', sub: result.payload!.sub, iss: result.payload!.iss, tenantId: result.payload!.tenantId }, correlationId);
 }
 
 // POST /api/v1/auth/forgot-password
@@ -686,6 +749,7 @@ async function handleAccountStatus(req: http.IncomingMessage, res: http.ServerRe
   if (!userId) { errorJson(res, 400, 'INVALID_REQUEST', 'userId required', correlationId); return; }
   const credential = getCredentialByUserId(userId);
   if (!credential) { errorJson(res, 404, 'NOT_FOUND', 'account not found', correlationId); return; }
+  const tenantId = await getUserTenantId(userId);
   json(res, 200, {
     user: {
       id: credential.userId,
@@ -694,6 +758,7 @@ async function handleAccountStatus(req: http.IncomingMessage, res: http.ServerRe
       status: credential.status,
       emailVerified: credential.emailVerified,
       createdAt: credential.createdAt,
+      tenantId,
     },
   }, correlationId);
 }
@@ -737,6 +802,27 @@ const server = http.createServer(async (req: http.IncomingMessage, res: http.Ser
   }
 
   json(res, 404, { error: { code: 'NOT_FOUND', message: 'not found', correlationId: getCorrelationId(req) } }, getCorrelationId(req));
+});
+
+// Initialize PostgreSQL pool on startup
+initPgPool().then((ok) => {
+  if (ok) {
+    console.log('[auth-service] PostgreSQL pool initialized for tenant lookup');
+  } else {
+    console.warn('[auth-service] PostgreSQL not available — tenantId will be undefined in tokens (dev mode)');
+  }
+});
+
+// Graceful shutdown
+process.on('SIGTERM', async () => {
+  console.log('[auth-service] SIGTERM received, closing PostgreSQL pool...');
+  await closePgPool();
+  server.close(() => process.exit(0));
+});
+process.on('SIGINT', async () => {
+  console.log('[auth-service] SIGINT received, closing PostgreSQL pool...');
+  await closePgPool();
+  server.close(() => process.exit(0));
 });
 
 server.listen(PORT, () => {

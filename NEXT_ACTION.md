@@ -23,6 +23,23 @@ All Phase 1 implementation tasks and approved verification tasks completed. Test
 - Monorepo build: 12/12 PASS — **completed 2026-12-10**
 - Total tests: 128 pass, 0 fail
 
+## TASK 01 — SECURE JWT TENANT IDENTITY INTEGRATION — COMPLETED (2026-12-10)
+
+**Objective**: Fix JWT issuance so that the authenticated user's Tenant ID is reliably and securely obtained from the authoritative database and included in the appropriate JWT claims during BOTH Login and Refresh flows.
+
+**Completed**: 
+- PostgreSQL connection for tenant lookup (`initPgPool`, `getUserTenantId`)
+- Login flow: DB lookup after credential validation, `tenantId` in access token
+- Refresh flow: DB lookup on each rotation, `tenantId` in new access token
+- Never trusts client-provided or token-carried `tenantId`
+- Introspect and Account Status endpoints return `tenantId`
+- SIGTERM/SIGINT handlers for graceful PostgreSQL pool shutdown
+
+**Verification**:
+- auth-service tests: 18/18 PASS
+- Monorepo build: 12/12 PASS
+- Typecheck: All services PASS
+
 ## Phase 2 — DB-BACKED DATA-SCOPE (ABAC) — IN PROGRESS (NOT COMPLETE)
 
 Replaced temporary in-memory `membershipRegistry` (empty Map) with DB-backed data-scope (ABAC) authorization for core-service and document-service:
@@ -91,6 +108,8 @@ Provisional: CF-01 (online-only), CF-14 (cost visibility).
 3. Run all test suites, builds, typechecks, lint.
 4. Update tracking docs.
 5. Final acceptance gate: all criteria PASS/FAIL/NOT VERIFIED/BLOCKED.
+
+**TASK 01 — SECURE JWT TENANT IDENTITY INTEGRATION — COMPLETE** (STOP — do not continue to next tasks per instructions)
 
 ## Owner Confirmation Needed
 

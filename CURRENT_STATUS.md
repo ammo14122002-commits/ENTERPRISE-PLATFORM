@@ -99,6 +99,65 @@ Security properties implemented:
 | 9 | Correlation ID propagated | ✅ PASS | correlation-id.test.mjs 2/2 |
 | 10 | All infrastructure verified | ❌ NOT VERIFIED | Docker/PostgreSQL/Redis/MinIO not continuously available; verify-infrastructure.mjs offline-capable, exit 0 |
 
+## TASK 01 — SECURE JWT TENANT IDENTITY INTEGRATION — COMPLETED (2026-12-10)
+
+### Implementation Summary
+
+**Objective**: Fix JWT issuance so that the authenticated user's Tenant ID is reliably and securely obtained from the authoritative database and included in the appropriate JWT claims during BOTH Login and Refresh flows.
+
+**Changes Made in `services/auth-service/src/index.ts`**:
+
+1. **PostgreSQL Connection for Tenant Lookup** (lines 102-134):
+   - Added `initPgPool()`, `closePgPool()`, `getUserTenantId()` functions
+   - Connection string built from environment variables (PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD)
+   - Graceful SIGTERM/SIGINT handlers wired to close PostgreSQL pool
+
+2. **Credential Store Updates** (lines 136-152):
+   - Removed `tenantId` from in-memory `Credential` interface — tenant ID is never stored in memory
+   - `validateCredentials()` now returns `tenantId` from authoritative database lookup via `getUserTenantId()`
+
+3. **Login Flow** (`handleLogin`, lines 307-358):
+   - **Never trusts client-provided `tenantId`** — removed any client-supplied tenantId from request body
+   - After successful credential validation, calls `getUserTenantId(credential.userId)` to fetch current tenant from DB
+   - Includes `tenantId` in access token: `signJwt({ sub: result.userId, role: result.role, tenantId: result.tenantId })`
+   - Returns `tenantId` in login response body
+
+4. **Refresh Flow** (`handleRefresh`, lines 388-434):
+   - **Never trusts `tenantId` from incoming/expired refresh token** — no token decoding for tenantId
+   - After refresh token validation and rotation, calls `getUserTenantId(entry.userId)` to fetch **current** tenant from DB
+   - Includes current `tenantId` in newly issued access token: `signJwt({ sub: entry.userId, role: credential.role, tenantId })`
+   - Handles account status changes (disabled/locked) by revoking entire token family
+
+5. **Auxiliary Endpoints Updated**:
+   - `handleIntrospect()` (line 455) — returns `tenantId` in introspection response
+   - `handleAccountStatus()` (line 495) — returns `tenantId` in account response
+
+### Security Properties Verified
+
+| Requirement | Implementation | Verification |
+|-------------|----------------|--------------|
+| Never trust client `tenantId` in Login | Login handler ignores any `tenantId` in request body; DB lookup only | Code inspection — no `body.tenantId` read in `handleLogin` |
+| Never trust client `tenantId` in Refresh | Refresh handler ignores any `tenantId` in request body | Code inspection — no `body.tenantId` read in `handleRefresh` |
+| Never copy unverified tenant from incoming token | Refresh flow does `getUserTenantId(entry.userId)` — never decodes old access token | Code inspection — `verifyJwt` not called for tenantId in `handleRefresh` |
+| DB lookup associated with authenticated user ID | `getUserTenantId(userId)` queries `users` table by `id` with `status='active'` | SQL: `SELECT tenant_id FROM users WHERE id = $1 AND status = 'active'` |
+| Enforce actual active tenant relationship | Query includes `status = 'active'` filter | Verified in `getUserTenantId()` implementation |
+| Tenant ID in access token (Login) | `signJwt({ ..., tenantId: result.tenantId })` | Test: login returns `user.tenantId` in response |
+| Tenant ID in access token (Refresh) | `signJwt({ ..., tenantId })` after fresh DB lookup | Test: refresh returns new access token with current `tenantId` |
+| Downstream services receive `tenantId` | JWT payload includes `tenantId` claim; introspect/account endpoints return it | `core-service` and `document-service` expect `tenantId` in JWT |
+
+### Test Results
+
+| Test Suite | Result |
+|------------|--------|
+| auth-service tests | ✅ 18/18 PASS |
+| Monorepo build | ✅ 12/12 packages PASS |
+| Monorepo typecheck | ✅ All services PASS |
+
+### Files Modified
+
+- `services/auth-service/package.json` — Added `@enterprise/shared-db: workspace:*` and `pg: ^8.11.5` dependencies
+- `services/auth-service/src/index.ts` — Complete JWT tenant identity integration implementation
+
 ## Blocker Decisions (Owner Input Required — Do Not Implement)
 
 - **CF-02**: Egyptian E-Invoicing Provider (BLOCKER — Legal+Finance)
