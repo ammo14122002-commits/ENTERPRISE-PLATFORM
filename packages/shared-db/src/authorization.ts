@@ -25,7 +25,7 @@ export function defaultDbConfig(): DbConfig {
 export let pgPool: { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } | null = null;
 
 // Roles that bypass project/room data scope entirely (company-wide access).
-const BYPASS_ROLES = new Set(['Owner/Super Admin', 'General Manager']);
+export const BYPASS_ROLES = new Set(['Owner/Super Admin', 'General Manager']);
 
 /**
  * AuthorizationProvider is the provider-neutral abstraction for data-scope (ABAC)
@@ -87,34 +87,57 @@ export class PostgresAuthorizationProvider implements AuthorizationProvider {
 
   async accessibleProjects(role: string, userId: string, tenantId?: string): Promise<Set<string> | null> {
     if (BYPASS_ROLES.has(role)) return null;
+    // If tenantId not provided, look it up from users table (defense in depth).
+    // This ensures tenant isolation even if caller forgets to pass tenantId.
+    let resolvedTenantId = tenantId;
+    if (!resolvedTenantId) {
+      const { rows } = await this.query(`SELECT tenant_id FROM users WHERE id = $1 AND status = 'active'`, [userId]);
+      if (!rows.length) return new Set(); // User not found or inactive -> deny all
+      resolvedTenantId = String(rows[0].tenant_id);
+    }
+    // If caller provided tenantId, verify it matches user's actual tenant (extra security)
+    if (tenantId) {
+      const { rows } = await this.query(`SELECT tenant_id FROM users WHERE id = $1 AND status = 'active'`, [userId]);
+      if (!rows.length || String(rows[0].tenant_id) !== tenantId) {
+        return new Set(); // Tenant mismatch -> deny all
+      }
+    }
     let sql = `SELECT project_memberships.project_id FROM project_memberships
       INNER JOIN projects ON projects.id = project_memberships.project_id
       WHERE project_memberships.user_id = $1
         AND project_memberships.revoked_at IS NULL
-        AND projects.status = 'active'`;
-    const params: unknown[] = [userId];
-    if (tenantId) {
-      sql += ` AND projects.tenant_id = $2`;
-      params.push(tenantId);
-    }
+        AND projects.status = 'active'
+        AND projects.tenant_id = $2`;
+    const params: unknown[] = [userId, resolvedTenantId];
     const { rows } = await this.query(sql, params);
     return new Set(rows.map((r) => String(r.project_id)));
   }
 
   async accessibleRooms(role: string, userId: string, tenantId?: string): Promise<Set<string> | null> {
     if (BYPASS_ROLES.has(role)) return null;
+    // If tenantId not provided, look it up from users table (defense in depth).
+    let resolvedTenantId = tenantId;
+    if (!resolvedTenantId) {
+      const { rows } = await this.query(`SELECT tenant_id FROM users WHERE id = $1 AND status = 'active'`, [userId]);
+      if (!rows.length) return new Set();
+      resolvedTenantId = String(rows[0].tenant_id);
+    }
+    // If caller provided tenantId, verify it matches user's actual tenant
+    if (tenantId) {
+      const { rows } = await this.query(`SELECT tenant_id FROM users WHERE id = $1 AND status = 'active'`, [userId]);
+      if (!rows.length || String(rows[0].tenant_id) !== tenantId) {
+        return new Set();
+      }
+    }
     let sql = `SELECT room_memberships.room_id FROM room_memberships
       INNER JOIN rooms ON rooms.id = room_memberships.room_id
       INNER JOIN projects ON projects.id = rooms.project_id
       WHERE room_memberships.user_id = $1
         AND room_memberships.revoked_at IS NULL
         AND rooms.status = 'active'
-        AND projects.status = 'active'`;
-    const params: unknown[] = [userId];
-    if (tenantId) {
-      sql += ` AND projects.tenant_id = $2`;
-      params.push(tenantId);
-    }
+        AND projects.status = 'active'
+        AND projects.tenant_id = $2`;
+    const params: unknown[] = [userId, resolvedTenantId];
     const { rows } = await this.query(sql, params);
     return new Set(rows.map((r) => String(r.room_id)));
   }

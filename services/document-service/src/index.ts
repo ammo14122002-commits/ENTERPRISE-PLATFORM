@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AuthorizationProvider } from '@enterprise/shared-db';
-import { DbAuthorizationManager, InMemoryAuthorizationProvider, createPostgresAuthorizationProvider, closePgPool as closeSharedPgPool, documentOwnership } from '@enterprise/shared-db';
+import { DbAuthorizationManager, InMemoryAuthorizationProvider, createPostgresAuthorizationProvider, closePgPool as closeSharedPgPool, documentOwnership, BYPASS_ROLES } from '@enterprise/shared-db';
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4004;
 const SERVICE = 'document-service';
@@ -287,7 +287,11 @@ const server = http.createServer(async (req: http.IncomingMessage, res: http.Ser
     // authorization is enforced against the document's real project/tenant,
     // never against an untrusted client-supplied id.
     let projectId = projectIdFromPath(pathname);
-    let resolvedTenantId = payload.tenantId;
+    // CRITICAL: Authenticated user's tenantId from JWT is authoritative.
+    // NEVER replace it with document's tenantId — that breaks tenant isolation.
+    // For tenant-scoped roles, the document's tenant MUST match the authenticated tenant.
+    // BYPASS_ROLES (Owner/Super Admin, General Manager) get company-wide access.
+    const authenticatedTenantId = payload.tenantId;
     if (projectId && pathname.match(/^\/api\/v1\/document\/files\//)) {
       const ownership = await documentOwnership(projectId);
       if (!ownership) {
@@ -295,9 +299,25 @@ const server = http.createServer(async (req: http.IncomingMessage, res: http.Ser
         return;
       }
       projectId = ownership.projectId;
-      resolvedTenantId = ownership.tenantId;
+      const documentTenantId = ownership.tenantId;
+
+      // For tenant-scoped roles: document tenant MUST match authenticated tenant.
+      // BYPASS_ROLES bypass tenant check (company-wide access).
+      const role = payload.role ?? '';
+      if (!BYPASS_ROLES.has(role)) {
+        // Tenant-scoped role: must have authenticated tenant, and document must belong to that tenant.
+        if (!authenticatedTenantId) {
+          json(res, 403, { error: { code: 'FORBIDDEN', message: 'missing tenant identity for tenant-scoped role' } }, getCorrelationId(req));
+          return;
+        }
+        if (documentTenantId !== authenticatedTenantId) {
+          json(res, 403, { error: { code: 'FORBIDDEN', message: 'cross-tenant document access denied' } }, getCorrelationId(req));
+          return;
+        }
+      }
+      // Use authenticated tenantId for data-scope lookup (project membership in that tenant)
     }
-    if (projectId && !(await inProjectScope(payload.role ?? '', payload.sub ?? '', resolvedTenantId, projectId))) {
+    if (projectId && !(await inProjectScope(payload.role ?? '', payload.sub ?? '', authenticatedTenantId, projectId))) {
       json(res, 403, { error: { code: 'FORBIDDEN', message: 'project not in user data scope' } }, getCorrelationId(req));
       return;
     }
@@ -319,6 +339,20 @@ if (isEntryPoint && process.env.NODE_ENV !== 'test') {
     // eslint-disable-next-line no-console
     console.log(`${SERVICE} listening on ${PORT}`);
   });
+}
+
+// Graceful shutdown: close pg Pool on SIGTERM/SIGINT
+if (isEntryPoint) {
+  const shutdown = async (signal: string) => {
+    // eslint-disable-next-line no-console
+    console.log(`${SERVICE} received ${signal}, closing pg Pool...`);
+    await closePgPool();
+    // eslint-disable-next-line no-console
+    console.log(`${SERVICE} pg Pool closed, exiting`);
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 export { server };

@@ -7,6 +7,13 @@ export interface DbConfig {
 }
 export declare function buildConnectionString(cfg: DbConfig): string;
 export declare function defaultDbConfig(): DbConfig;
+export declare let pgPool: {
+    query: (sql: string, params?: unknown[]) => Promise<{
+        rows: Record<string, unknown>[];
+    }>;
+    end: () => Promise<void>;
+} | null;
+export declare const BYPASS_ROLES: Set<string>;
 /**
  * AuthorizationProvider is the provider-neutral abstraction for data-scope (ABAC)
  * lookups. Implementations resolve the set of projects/rooms a user may access.
@@ -52,10 +59,34 @@ export declare class PostgresAuthorizationProvider implements AuthorizationProvi
 }
 /**
  * Builds a real PostgresAuthorizationProvider backed by a pg Pool. Returns null
- * when the `pg` package is not installed so the service can still start and fail
- * closed via the in-memory provider instead of crashing on import.
+ * when the `pg` package is not installed (e.g. tests / local dev without pg) so
+ * callers can choose an in-memory provider explicitly. When pg IS installed the
+ * returned provider is backed by a real pg Pool registered on `pgPool`.
+ *
+ * The created Pool is registered on the exported `pgPool` so services can call
+ * `closePgPool()` on SIGTERM/SIGINT for graceful shutdown.
+ *
+ * Fail-closed behavior (no silent in-memory fallback in production) is enforced
+ * by the service entry points: they must refuse to start in production when the
+ * pg-backed provider is unavailable.
  */
 export declare function createPostgresAuthorizationProvider(cfg?: DbConfig): PostgresAuthorizationProvider | null;
+/**
+ * Looks up a document's owning project_id and tenant_id from the documents
+ * table. Used by document-service to enforce data-scope against the document's
+ * actual project before any file operation. Returns null when the document does
+ * not exist.
+ */
+export declare function documentOwnership(documentId: string): Promise<{
+    projectId: string;
+    tenantId: string;
+} | null>;
+/**
+ * Closes the pg Pool registered by createPostgresAuthorizationProvider.
+ * Safe to call multiple times; resolves when the pool has ended.
+ * Returns false if no pool was created.
+ */
+export declare function closePgPool(): Promise<boolean>;
 /**
  * Manager used by services. Wraps any AuthorizationProvider and fails closed:
  * any lookup error yields an empty (deny-all) set so a database outage never

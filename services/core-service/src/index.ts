@@ -308,4 +308,18 @@ if (isEntryPoint && process.env.NODE_ENV !== 'test') {
   });
 }
 
+// Graceful shutdown: close pg Pool on SIGTERM/SIGINT
+if (isEntryPoint) {
+  const shutdown = async (signal: string) => {
+    // eslint-disable-next-line no-console
+    console.log(`${SERVICE} received ${signal}, closing pg Pool...`);
+    await closePgPool();
+    // eslint-disable-next-line no-console
+    console.log(`${SERVICE} pg Pool closed, exiting`);
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
 export { server };

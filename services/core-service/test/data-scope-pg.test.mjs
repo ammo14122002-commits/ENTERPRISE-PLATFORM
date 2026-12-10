@@ -10,7 +10,7 @@ import { Pool } from 'pg';
 // a real core-service HTTP server backed by the pg AuthorizationProvider and
 // asserts allow/deny through real HTTP routes.
 
-const PORT = 4802;
+const PORT = 4812;
 const JWT_SECRET = 'test-secret-do-not-use-in-prod';
 const DB = {
   host: 'localhost',

@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 
 let serverProc;
-const PORT = 4802;
+const PORT = 4822;
 const JWT_SECRET = 'test-secret-do-not-use-in-prod';
 
 function signToken(payload) {
@@ -18,7 +18,7 @@ function signToken(payload) {
 
 test.before(async () => {
   serverProc = spawn('node', ['dist/index.js'], {
-    env: { ...process.env, PORT: String(PORT), JWT_SECRET },
+    env: { ...process.env, USE_IN_MEMORY_AUTH: '1', PORT: String(PORT), JWT_SECRET },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await new Promise((resolve) => setTimeout(resolve, 1200));

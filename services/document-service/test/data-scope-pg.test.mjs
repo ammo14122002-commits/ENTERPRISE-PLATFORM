@@ -41,11 +41,11 @@ test.before(async () => {
     TRUNCATE documents, project_memberships, rooms, room_memberships, projects, tenants, users RESTART IDENTITY CASCADE;
   `);
 
-  // Two tenants for cross-tenant isolation tests.
+  // Two tenants for cross-tenant isolation tests. Use different UUIDs AND domains than core-service to avoid conflicts when tests run in parallel.
   const { rows: tRows } = await pgPool.query(`
     INSERT INTO tenants (id, name, domain) VALUES
-      ('00000000-0000-0000-0000-00000000000a', 'Tenant A', 'tenant-a.test'),
-      ('00000000-0000-0000-0000-00000000000b', 'Tenant B', 'tenant-b.test')
+      ('00000000-0000-0000-0000-0000000000da', 'Tenant A Doc', 'tenant-a-doc.test'),
+      ('00000000-0000-0000-0000-0000000000db', 'Tenant B Doc', 'tenant-b-doc.test')
     RETURNING id;
   `);
   const tenantA = tRows[0].id;
@@ -62,11 +62,12 @@ test.before(async () => {
   `, [tenantA, tenantB]);
 
   // Tenant A projects: proj-a-1 (active, Customer member), proj-a-2 (active, Customer NOT member)
+  // Use different UUIDs than core-service to avoid conflicts when tests run in parallel.
   const { rows: pRows } = await pgPool.query(`
     INSERT INTO projects (id, tenant_id, name, status) VALUES
-      ('00000000-1111-0000-0000-000000000001', $1, 'Tenant A Project 1', 'active'),
-      ('00000000-1111-0000-0000-000000000002', $1, 'Tenant A Project 2', 'active'),
-      ('00000000-1111-0000-0000-000000000004', $2, 'Tenant B Project 1', 'active')
+      ('00000000-2222-0000-0000-000000000001', $1, 'Tenant A Project 1', 'active'),
+      ('00000000-2222-0000-0000-000000000002', $1, 'Tenant A Project 2', 'active'),
+      ('00000000-2222-0000-0000-000000000004', $2, 'Tenant B Project 1', 'active')
     RETURNING id;
   `, [tenantA, tenantB]);
   const projA1 = pRows[0].id; // active, cust-a-1 member
@@ -98,11 +99,12 @@ test.before(async () => {
   `, [projB1]);
 
   // Documents under proj-a-1 and proj-b-1.
+  // Use different UUIDs than core-service to avoid conflicts when tests run in parallel.
   await pgPool.query(`
     INSERT INTO documents (id, project_id, tenant_id, filename, content_type, size_bytes, storage_path, uploaded_by, status) VALUES
-      ('00000000-3333-0000-0000-000000000001', $1, $3, 'doc-a1-1.pdf', 'application/pdf', 1024, '/storage/doc-a1-1.pdf', 'cust-a-1', 'active'),
-      ('00000000-3333-0000-0000-000000000002', $1, $3, 'doc-a1-2.pdf', 'application/pdf', 2048, '/storage/doc-a1-2.pdf', 'eng-a-1', 'active'),
-      ('00000000-3333-0000-0000-000000000003', $2, $4, 'doc-b1-1.pdf', 'application/pdf', 4096, '/storage/doc-b1-1.pdf', 'cust-b-1', 'active')
+      ('00000000-4444-0000-0000-000000000001', $1, $3, 'doc-a1-1.pdf', 'application/pdf', 1024, '/storage/doc-a1-1.pdf', 'cust-a-1', 'active'),
+      ('00000000-4444-0000-0000-000000000002', $1, $3, 'doc-a1-2.pdf', 'application/pdf', 2048, '/storage/doc-a1-2.pdf', 'eng-a-1', 'active'),
+      ('00000000-4444-0000-0000-000000000003', $2, $4, 'doc-b1-1.pdf', 'application/pdf', 4096, '/storage/doc-b1-1.pdf', 'cust-b-1', 'active')
   `, [projA1, projB1, tenantA, tenantB]);
 
 });
@@ -133,44 +135,44 @@ test('PG document: documentOwnership lookup returns project_id and tenant_id', a
   const provider = createPostgresAuthorizationProvider(testDbConfig);
   assert.ok(provider);
   // Use the shared pool for documentOwnership
-  const ownership = await documentOwnership('00000000-3333-0000-0000-000000000001');
+  const ownership = await documentOwnership('00000000-4444-0000-0000-000000000001');
   assert.ok(ownership);
-  assert.equal(ownership.projectId, '00000000-1111-0000-0000-000000000001');
-  assert.equal(ownership.tenantId, '00000000-0000-0000-0000-00000000000a');
+  assert.equal(ownership.projectId, '00000000-2222-0000-0000-000000000001');
+  assert.equal(ownership.tenantId, '00000000-0000-0000-0000-0000000000da');
 });
 
 test('PG document: documentOwnership returns null for non-existent document', async () => {
   const provider = createPostgresAuthorizationProvider(testDbConfig);
   assert.ok(provider);
-  const ownership = await documentOwnership('00000000-3333-0000-0000-000000000999');
+  const ownership = await documentOwnership('00000000-4444-0000-0000-000000000999');
   assert.equal(ownership, null);
 });
 
 test('PG document: documentOwnership cross-tenant returns correct tenant', async () => {
   const provider = createPostgresAuthorizationProvider(testDbConfig);
   assert.ok(provider);
-  const ownership = await documentOwnership('00000000-3333-0000-0000-000000000003');
+  const ownership = await documentOwnership('00000000-4444-0000-0000-000000000003');
   assert.ok(ownership);
-  assert.equal(ownership.projectId, '00000000-1111-0000-0000-000000000004');
-  assert.equal(ownership.tenantId, '00000000-0000-0000-0000-00000000000b');
+  assert.equal(ownership.projectId, '00000000-2222-0000-0000-000000000004');
+  assert.equal(ownership.tenantId, '00000000-0000-0000-0000-0000000000db');
 });
 
 // HTTP route enforcement tests against the real pg-backed service.
 test('PG HTTP: Customer with membership on document project accesses file -> 200', async () => {
   await startServer();
-  const token = signToken({ sub: 'cust-a-1', role: 'Customer', tenantId: '00000000-0000-0000-0000-00000000000a' });
-  const res = await fetch(`http://localhost:${PORT}/api/v1/document/files/00000000-3333-0000-0000-000000000001/url`, {
+  const token = signToken({ sub: 'cust-a-1', role: 'Customer', tenantId: '00000000-0000-0000-0000-0000000000da' });
+  const res = await fetch(`http://localhost:${PORT}/api/v1/document/files/00000000-4444-0000-0000-000000000001/url`, {
     headers: { authorization: `Bearer ${token}` },
   });
   assert.equal(res.status, 200);
 });
 
 test('PG HTTP: Customer without membership on document project denied -> 403', async () => {
-  const token = signToken({ sub: 'cust-a-1', role: 'Customer', tenantId: '00000000-0000-0000-0000-00000000000a' });
+  const token = signToken({ sub: 'cust-a-1', role: 'Customer', tenantId: '00000000-0000-0000-0000-0000000000da' });
   // doc-a1-2.pdf is in proj-a-1 but cust-a-1 is member, so this should be 200
   // Let's test with a document in proj-a-2 where cust-a-1 is NOT a member
   // We need to create a document in proj-a-2 for this test, but for now test cross-tenant
-  const res = await fetch(`http://localhost:${PORT}/api/v1/document/files/00000000-3333-0000-0000-000000000003/url`, {
+  const res = await fetch(`http://localhost:${PORT}/api/v1/document/files/00000000-4444-0000-0000-000000000003/url`, {
     headers: { authorization: `Bearer ${token}` },
   });
   assert.equal(res.status, 403);
@@ -179,32 +181,32 @@ test('PG HTTP: Customer without membership on document project denied -> 403', a
 });
 
 test('PG HTTP: Cross-tenant document access denied -> 403', async () => {
-  const token = signToken({ sub: 'cust-a-1', role: 'Customer', tenantId: '00000000-0000-0000-0000-00000000000a' });
-  const res = await fetch(`http://localhost:${PORT}/api/v1/document/files/00000000-3333-0000-0000-000000000003/url`, {
+  const token = signToken({ sub: 'cust-a-1', role: 'Customer', tenantId: '00000000-0000-0000-0000-0000000000da' });
+  const res = await fetch(`http://localhost:${PORT}/api/v1/document/files/00000000-4444-0000-0000-000000000003/url`, {
     headers: { authorization: `Bearer ${token}` },
   });
   assert.equal(res.status, 403);
 });
 
 test('PG HTTP: Owner/Super Admin bypasses data-scope -> 200 on any document', async () => {
-  const token = signToken({ sub: 'owner-a-1', role: 'Owner/Super Admin', tenantId: '00000000-0000-0000-0000-00000000000a' });
-  const res = await fetch(`http://localhost:${PORT}/api/v1/document/files/00000000-3333-0000-0000-000000000003/url`, {
+  const token = signToken({ sub: 'owner-a-1', role: 'Owner/Super Admin', tenantId: '00000000-0000-0000-0000-0000000000da' });
+  const res = await fetch(`http://localhost:${PORT}/api/v1/document/files/00000000-4444-0000-0000-000000000003/url`, {
     headers: { authorization: `Bearer ${token}` },
   });
   assert.equal(res.status, 200);
 });
 
 test('PG HTTP: General Manager bypasses data-scope -> 200 on any document', async () => {
-  const token = signToken({ sub: 'gm-b-1', role: 'General Manager', tenantId: '00000000-0000-0000-0000-00000000000b' });
-  const res = await fetch(`http://localhost:${PORT}/api/v1/document/files/00000000-3333-0000-0000-000000000001/url`, {
+  const token = signToken({ sub: 'gm-b-1', role: 'General Manager', tenantId: '00000000-0000-0000-0000-0000000000db' });
+  const res = await fetch(`http://localhost:${PORT}/api/v1/document/files/00000000-4444-0000-0000-000000000001/url`, {
     headers: { authorization: `Bearer ${token}` },
   });
   assert.equal(res.status, 200);
 });
 
 test('PG HTTP: Non-existent document -> 403', async () => {
-  const token = signToken({ sub: 'cust-a-1', role: 'Customer', tenantId: '00000000-0000-0000-0000-00000000000a' });
-  const res = await fetch(`http://localhost:${PORT}/api/v1/document/files/00000000-3333-0000-0000-000000000999/url`, {
+  const token = signToken({ sub: 'cust-a-1', role: 'Customer', tenantId: '00000000-0000-0000-0000-0000000000da' });
+  const res = await fetch(`http://localhost:${PORT}/api/v1/document/files/00000000-4444-0000-0000-000000000999/url`, {
     headers: { authorization: `Bearer ${token}` },
   });
   assert.equal(res.status, 403);

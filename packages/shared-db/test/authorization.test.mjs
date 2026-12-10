@@ -13,13 +13,22 @@ function rowsOf(...rows) {
 
 // ---------- accessibleProjects ----------
 test('PostgresAuthorizationProvider.accessibleProjects: returns project ids from query rows', async () => {
+  let callCount = 0;
   const provider = makeProvider(async (sql, params) => {
+    callCount++;
+    if (callCount === 1) {
+      // First call: lookup tenant_id from users table (no tenantId provided)
+      assert.ok(sql.includes('SELECT tenant_id FROM users WHERE id = $1 AND status'));
+      assert.deepEqual(params, ['u1']);
+      return rowsOf({ tenant_id: 't1' });
+    }
+    // Second call: main projects query
     assert.ok(sql.includes('SELECT project_memberships.project_id FROM project_memberships'));
     assert.ok(sql.includes('INNER JOIN projects ON projects.id = project_memberships.project_id'));
     assert.ok(sql.includes('WHERE project_memberships.user_id = $1'));
     assert.ok(sql.includes("AND project_memberships.revoked_at IS NULL"));
     assert.ok(sql.includes("AND projects.status = 'active'"));
-    assert.deepEqual(params, ['u1']);
+    assert.deepEqual(params, ['u1', 't1']);
     return rowsOf({ project_id: 'p1' }, { project_id: 'p2' });
   });
 
@@ -45,7 +54,21 @@ test('PostgresAuthorizationProvider.accessibleProjects: bypass roles return null
 });
 
 test('PostgresAuthorizationProvider.accessibleProjects: tenant filter adds tenant_id clause and param', async () => {
+  let callCount = 0;
   const provider = makeProvider(async (sql, params) => {
+    callCount++;
+    // eslint-disable-next-line no-console
+    console.log(`Call ${callCount}: SQL = ${sql}`);
+    // eslint-disable-next-line no-console
+    console.log(`Call ${callCount}: params = ${JSON.stringify(params)}`);
+    if (callCount === 1) {
+      // First call: verify tenant matches (SELECT tenant_id FROM users...)
+      assert.ok(sql.includes('SELECT tenant_id FROM users WHERE id = $1 AND status'));
+      assert.deepEqual(params, ['u1']);
+      return rowsOf({ tenant_id: 't1' });
+    }
+    // Second call: main projects query
+    assert.ok(sql.includes('SELECT project_memberships.project_id FROM project_memberships'));
     assert.ok(sql.includes('AND projects.tenant_id = $2'));
     assert.deepEqual(params, ['u1', 't1']);
     return rowsOf({ project_id: 'p1' });
@@ -57,7 +80,16 @@ test('PostgresAuthorizationProvider.accessibleProjects: tenant filter adds tenan
 
 // ---------- accessibleRooms ----------
 test('PostgresAuthorizationProvider.accessibleRooms: returns room ids from query rows', async () => {
+  let callCount = 0;
   const provider = makeProvider(async (sql, params) => {
+    callCount++;
+    if (callCount === 1) {
+      // First call: lookup tenant_id from users table (no tenantId provided)
+      assert.ok(sql.includes('SELECT tenant_id FROM users WHERE id = $1 AND status'));
+      assert.deepEqual(params, ['u1']);
+      return rowsOf({ tenant_id: 't1' });
+    }
+    // Second call: main rooms query
     assert.ok(sql.includes('SELECT room_memberships.room_id FROM room_memberships'));
     assert.ok(sql.includes('INNER JOIN rooms ON rooms.id = room_memberships.room_id'));
     assert.ok(sql.includes('INNER JOIN projects ON projects.id = rooms.project_id'));
@@ -65,7 +97,7 @@ test('PostgresAuthorizationProvider.accessibleRooms: returns room ids from query
     assert.ok(sql.includes("AND room_memberships.revoked_at IS NULL"));
     assert.ok(sql.includes("AND rooms.status = 'active'"));
     assert.ok(sql.includes("AND projects.status = 'active'"));
-    assert.deepEqual(params, ['u1']);
+    assert.deepEqual(params, ['u1', 't1']);
     return rowsOf({ room_id: 'r1' }, { room_id: 'r2' });
   });
 
@@ -90,7 +122,21 @@ test('PostgresAuthorizationProvider.accessibleRooms: bypass roles return null wi
 });
 
 test('PostgresAuthorizationProvider.accessibleRooms: tenant filter adds tenant_id clause and param', async () => {
+  let callCount = 0;
   const provider = makeProvider(async (sql, params) => {
+    callCount++;
+    // eslint-disable-next-line no-console
+    console.log(`Call ${callCount}: SQL = ${sql}`);
+    // eslint-disable-next-line no-console
+    console.log(`Call ${callCount}: params = ${JSON.stringify(params)}`);
+    if (callCount === 1) {
+      // First call: verify tenant matches (SELECT tenant_id FROM users...)
+      assert.ok(sql.includes('SELECT tenant_id FROM users WHERE id = $1 AND status'));
+      assert.deepEqual(params, ['u1']);
+      return rowsOf({ tenant_id: 't1' });
+    }
+    // Second call: main rooms query
+    assert.ok(sql.includes('SELECT room_memberships.room_id FROM room_memberships'));
     assert.ok(sql.includes('AND projects.tenant_id = $2'));
     assert.deepEqual(params, ['u1', 't1']);
     return rowsOf({ room_id: 'r1' });
