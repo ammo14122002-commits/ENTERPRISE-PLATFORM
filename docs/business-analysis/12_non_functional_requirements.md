@@ -3,7 +3,7 @@
 ## Performance
 | Requirement | Source | Target |
 |---|---|---|
-| Mobile app responsiveness | 01 §6, 03 §6 | Smooth on weak connections |
+| Mobile application performance | 01 §6, 03 §6 | Customer App and Field Operations App must provide responsive performance on supported iOS and Android devices, including under weak network conditions |
 | Image upload/compression | 03 §6 | Compressed without losing documentation value |
 | 3D model loading | 01 §6 | Mobile-supported; 2D/image fallback |
 | API response and retry behavior | 03 §6 | Clear status, no false success; online retry with server confirmation |
@@ -20,7 +20,7 @@
 | Requirement | Source | Target |
 |---|---|---|
 | Arabic/English, RTL/LTR | 01 §6, 03 §6 | Full bilingual support |
-| Mobile-first, large buttons | 03 §6 | Minimal steps |
+| Mobile-only applications, large buttons | 01 §6, 03 §6 | Customer App and Field Operations App are dedicated Android/iOS applications only; Company ERP is web-only; mobile interfaces must minimize steps |
 | Accessibility | 01 §6 | Per WCAG (level not specified) |
 | Clear states (loading, empty, error) | 01 §6 | Skeleton, empty, error messages |
 | Sync status | 03 §6 | Explicit, no false success |
@@ -56,3 +56,15 @@
 | API versioning | All §shared | Documented contracts |
 | Shared platform changes | All §shared | No per-app DB/identity |
 | Bounded context preservation | All §shared | No re-splitting without review |
+
+
+
+## Platform Compatibility
+
+| Requirement | Source | Target |
+|---|---|---|
+| Customer App platform support | Owner product direction | Android and iOS mobile applications only |
+| Field Operations platform support | Owner product direction | Android and iOS mobile applications only |
+| Company ERP platform support | Owner product direction | Web application only |
+| Mobile store distribution | Owner product direction | Customer App and Field Operations App distributed through Google Play Store and Apple App Store |
+| Mobile OS compatibility | Technical requirement | Supported OS versions and device compatibility matrix must be defined and verified before release |

@@ -630,7 +630,8 @@ async function handleRegister(req: http.IncomingMessage, res: http.ServerRespons
   try { body = await readBody(req); } catch { errorJson(res, 400, 'INVALID_REQUEST', 'invalid JSON body', correlationId); return; }
   const username = String(body.username ?? '').trim();
   const password = String(body.password ?? '');
-  const role = String(body.role ?? 'Customer');
+  // SECURITY: Server-side role enforcement - ignore client-provided role, default to 'Customer'
+  const role = 'Customer';
   const email = String(body.email ?? '').trim() || undefined;
   if (!username || !password) { errorJson(res, 400, 'INVALID_REQUEST', 'username and password required', correlationId); return; }
   if (getCredentialByUsername(username)) { errorJson(res, 409, 'CONFLICT', 'username already exists', correlationId); return; }
@@ -912,11 +913,26 @@ async function handleAccountStatus(req: http.IncomingMessage, res: http.ServerRe
   const correlationId = getCorrelationId(req);
   const url = req.url ?? '/';
   const m = url.match(/^\/api\/v1\/auth\/account\/([^\/]+)/);
-  const userId = m ? m[1] : '';
-  if (!userId) { errorJson(res, 400, 'INVALID_REQUEST', 'userId required', correlationId); return; }
-  const credential = getCredentialByUserId(userId);
+  const requestedUserId = m ? m[1] : '';
+  if (!requestedUserId) { errorJson(res, 400, 'INVALID_REQUEST', 'userId required', correlationId); return; }
+
+  // SECURITY: Verify JWT and enforce ownership - extract userId from validated token
+  const authToken = extractBearerToken(req);
+  if (!authToken) { errorJson(res, 401, 'UNAUTHORIZED', 'authorization header required', correlationId); return; }
+  const vr = verifyJwt(authToken);
+  if (!vr.valid || !vr.payload?.sub) { errorJson(res, 401, 'UNAUTHORIZED', vr.error ?? 'invalid token', correlationId); return; }
+  const authenticatedUserId = vr.payload.sub;
+
+  // SECURITY: IDOR protection - reject cross-user access
+  if (authenticatedUserId !== requestedUserId) {
+    logSecurityEvent('account_access_denied', { userId: authenticatedUserId, ip: clientIp(req), correlationId, detail: { requestedUserId, authenticatedUserId } });
+    errorJson(res, 403, 'FORBIDDEN', 'access denied: cannot view another user\'s account', correlationId);
+    return;
+  }
+
+  const credential = getCredentialByUserId(requestedUserId);
   if (!credential) { errorJson(res, 404, 'NOT_FOUND', 'account not found', correlationId); return; }
-  const tenantId = await getUserTenantId(userId);
+  const tenantId = await getUserTenantId(requestedUserId);
   json(res, 200, {
     user: {
       id: credential.userId,

@@ -1,13 +1,17 @@
 # Field Operations Analysis
 
 ## Purpose
-Independent mobile-first app for engineers, supervisors, workers, technicians on site. Daily execution, documentation, assignments, reports, approval requests. Not a mini-ERP.
+Dedicated mobile application for Android and iOS only, serving engineers, supervisors, workers, and technicians on site. Distributed through Google Play Store and Apple App Store.
+
+Supports daily execution, documentation, assignments, reports, and approval requests.
+
+This application is not a mini-ERP. No standalone Field Operations web application is part of the target product scope.
 
 ## Users & Limits
 - Engineer: assigned projects/units, rooms/stages, tasks/reports per delegation, photos, stage approval request.
 - Site Supervisor: site assignments, status updates, notes, photos, execution confirmation within scope.
 - Worker/Technician: only assigned tasks, instructions/drawings, task status updates, photos/notes.
-- Engineering Manager: review/approve via ERP or dedicated admin UI; approval authority governed by permissions.
+-- Engineering Manager: reviews, approves, rejects, or requests changes through the Company ERP web application; approval authority is governed by permissions.
 
 ## Modules
 My Work Today, Assigned Projects, Task Details, Room & Stage Execution, Photo & Report Capture, Stage Submission, Purchase Request, Issues & Rework, Notifications, Connectivity Status and Blocked Operations.
@@ -30,8 +34,9 @@ My Work Today, Assigned Projects, Task Details, Room & Stage Execution, Photo & 
 - Record who uploaded what and when; handle duplicate submission on retry (idempotency), not via offline sync.
 
 ## UX
-- Mobile-first, large clear buttons, minimal steps, Arabic/English.
+- Mobile-only application for Android and iOS; large clear buttons, minimal steps, Arabic/English.
 - Works on weak connectivity; clear online operation/retry status; no false completion before server confirmation.
 - Image compression without losing documentation value; retain original when needed.
 - Capture time/user/project context; do not rely on device data alone as approval evidence.
 - Statuses: Assigned, In Progress, Blocked, Submitted, Changes Requested, Approved, Rejected.
+- Supports clear connectivity status and retry behavior on weak networks. All protected operations require server confirmation; no offline drafts, offline editing, or offline synchronization.

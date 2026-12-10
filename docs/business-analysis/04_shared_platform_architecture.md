@@ -1,7 +1,8 @@
 # Shared Platform Architecture
 
 ## Principles
-- Three apps are specialized interfaces over one shared backend platform; no separate DB or identity per app.
+- The platform consists of exactly three client applications: Customer App (Android and iOS mobile only), Field Operations App (Android and iOS mobile only), and Company ERP (web only). All three use one shared backend platform, identity system, and database. No standalone Customer or Field Operations web applications are part of the target product scope.
+- Mobile platform technology selection is governed by a separate architecture decision. This document defines the target product platforms, not the approved mobile framework or implementation structure.
 - All apps connect via API Gateway with documented, versioned contracts; no direct DB access from frontends.
 - Single Identity service manages users/sessions; RBAC + data-scope (ABAC/ownership); RLS where needed; server-side authorization on every request.
 - PostgreSQL is primary operational store; object storage for images/files; Redis for cache/queues; audit log for sensitive events.

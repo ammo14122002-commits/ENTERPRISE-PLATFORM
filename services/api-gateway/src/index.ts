@@ -29,6 +29,13 @@ const JWT_SECRET = process.env.JWT_SECRET ?? '';
 const JWT_PUBLIC_KEY = process.env.JWT_PUBLIC_KEY ?? '';
 const JWT_DEV_BYPASS = process.env.JWT_DEV_BYPASS === 'true';
 const JWT_ISSUER = process.env.JWT_ISSUER ?? 'auth-service';
+const NODE_ENV = process.env.NODE_ENV ?? 'development';
+
+// Production startup guard: fail closed if JWT_DEV_BYPASS is enabled in production
+if (NODE_ENV === 'production' && JWT_DEV_BYPASS) {
+  console.error('[FATAL] JWT_DEV_BYPASS cannot be enabled in production (NODE_ENV=production). Exiting.');
+  process.exit(1);
+}
 
 interface JwtPayload {
   sub?: string;

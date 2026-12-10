@@ -12,11 +12,15 @@ Independent customer-facing app for following the finishing journey from consult
 Public/Lead, Authentication & Profile, Customer Dashboard, My Property & 3D, Room-by-Room Progress, Project Timeline, Cost Transparency, Gallery, Financial Statements, Documents Vault, Support & Communication, Handover, Warranty & Maintenance.
 
 ## Key Requirements
-- Responsive web (mobile+web), Arabic/English, RTL/LTR.
-- 3D viewer (GLB/GLTF) linked to Room IDs; fallback 2D/images.
+- Dedicated native mobile application for Android and iOS only.
+- Distributed through Google Play Store and Apple App Store.
+- No standalone customer-facing web application or browser-based customer portal.
+- The mobile application must use the shared backend APIs, authentication, authorization, and customer data model.
+- Arabic/English support with correct RTL/LTR behavior.
+- Mobile-compatible 3D viewer (GLB/GLTF) linked to Room IDs, with 2D/image fallback.
 - States: not started, in progress, pending approval, approved, delayed, paused, rejected.
 - Show source/date/type of last update (planned/actual/approved).
-- Accessibility, clear errors, skeleton/loading, empty states.
+- Accessibility, clear errors, skeleton/loading, and empty states.
 
 ## Customer Visibility Rules
 - Only units/projects linked to the account or documented delegation.
