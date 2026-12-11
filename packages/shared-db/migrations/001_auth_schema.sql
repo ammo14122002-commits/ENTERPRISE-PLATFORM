@@ -104,15 +104,44 @@ CREATE TABLE IF NOT EXISTS tenants (
 );
 
 -- ============================================================
+-- Refresh Tokens table (for persistent token storage and rotation)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+    token_hash           VARCHAR(64) PRIMARY KEY,  -- SHA256 of the refresh token
+    user_id              VARCHAR(255) NOT NULL,
+    family_id            VARCHAR(64) NOT NULL,
+    revoked              BOOLEAN NOT NULL DEFAULT FALSE,
+    used                 BOOLEAN NOT NULL DEFAULT FALSE,
+    replaced_by_token_hash VARCHAR(64),  -- For audit trail of token rotation
+    expires_at           TIMESTAMPTZ NOT NULL,
+    issued_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_family_id ON refresh_tokens(family_id);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expires_at ON refresh_tokens(expires_at);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_replaced_by ON refresh_tokens(replaced_by_token_hash);
+
+-- ============================================================
 -- Users table (minimal for FK references in tests)
 -- ============================================================
 CREATE TABLE IF NOT EXISTS users (
     id              VARCHAR(255) PRIMARY KEY,
     tenant_id       UUID NOT NULL REFERENCES tenants(id),
-    email           VARCHAR(255) UNIQUE,
+    email           VARCHAR(255),
     name            VARCHAR(255),
     role            VARCHAR(100),
     status          VARCHAR(50) NOT NULL DEFAULT 'active',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Unique constraint: email must be unique per tenant
+-- This prevents duplicate registrations across service instances
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_tenant_unique;
+ALTER TABLE users ADD CONSTRAINT users_email_tenant_unique UNIQUE (email, tenant_id);
+
+-- Index for fast email lookups
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_users_tenant_id ON users(tenant_id);

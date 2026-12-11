@@ -217,10 +217,83 @@ export class TenantLookupError extends Error {
   }
 }
 
+// Database error classification for write operations
+export type DbWriteErrorCode =
+  | 'UNIQUE_VIOLATION'        // 23505 - duplicate key
+  | 'FOREIGN_KEY_VIOLATION'   // 23503 - FK constraint failed
+  | 'SERIALIZATION_FAILURE'   // 40001 - deadlock/serialization conflict
+  | 'CHECK_VIOLATION'         // 23514 - check constraint failed
+  | 'NOT_NULL_VIOLATION'      // 23502 - null in non-null column
+  | 'CONNECTION_FAILURE'      // ECONNREFUSED, ENOTFOUND, ETIMEDOUT
+  | 'QUERY_FAILED'            // Other query errors
+  | 'NOT_READY';              // Pool not initialized
+
+export class DbWriteError extends Error {
+  constructor(
+    public readonly code: DbWriteErrorCode,
+    message: string,
+    public readonly pgCode?: string,
+    public readonly constraint?: string,
+    public readonly originalError?: Error
+  ) {
+    super(message);
+    this.name = 'DbWriteError';
+  }
+}
+
+function classifyPgError(err: unknown): DbWriteError {
+  const pgError = err as Error & { code?: string; constraint?: string };
+
+  // Connection failures
+  if (pgError.code === 'ECONNREFUSED' || pgError.code === 'ENOTFOUND' || pgError.code === 'ETIMEDOUT') {
+    return new DbWriteError('CONNECTION_FAILURE', 'Database connection failed', pgError.code, undefined, pgError);
+  }
+
+  // PostgreSQL error codes
+  switch (pgError.code) {
+    case '23505': // unique_violation
+      return new DbWriteError('UNIQUE_VIOLATION', 'Unique constraint violation', pgError.code, pgError.constraint, pgError);
+    case '23503': // foreign_key_violation
+      return new DbWriteError('FOREIGN_KEY_VIOLATION', 'Foreign key constraint violation', pgError.code, pgError.constraint, pgError);
+    case '40001': // serialization_failure
+      return new DbWriteError('SERIALIZATION_FAILURE', 'Transaction serialization failure', pgError.code, undefined, pgError);
+    case '23514': // check_violation
+      return new DbWriteError('CHECK_VIOLATION', 'Check constraint violation', pgError.code, pgError.constraint, pgError);
+    case '23502': // not_null_violation
+      return new DbWriteError('NOT_NULL_VIOLATION', 'Not null constraint violation', pgError.code, pgError.constraint, pgError);
+    default:
+      return new DbWriteError('QUERY_FAILED', 'Database query failed', pgError.code, pgError.constraint, pgError);
+  }
+}
+
+function mapDbWriteErrorToHttp(error: DbWriteError): { status: number; code: string; message: string } {
+  switch (error.code) {
+    case 'UNIQUE_VIOLATION':
+      if (error.constraint === 'users_email_tenant_unique') {
+        return { status: 409, code: 'CONFLICT', message: 'User with this email already exists in this tenant' };
+      }
+      return { status: 409, code: 'CONFLICT', message: 'Resource already exists' };
+    case 'FOREIGN_KEY_VIOLATION':
+      return { status: 400, code: 'BAD_REQUEST', message: 'Invalid reference: related resource does not exist' };
+    case 'SERIALIZATION_FAILURE':
+      return { status: 503, code: 'SERVICE_UNAVAILABLE', message: 'Transaction conflict, please retry' };
+    case 'CHECK_VIOLATION':
+    case 'NOT_NULL_VIOLATION':
+      return { status: 400, code: 'BAD_REQUEST', message: 'Invalid data provided' };
+    case 'CONNECTION_FAILURE':
+      return { status: 503, code: 'SERVICE_UNAVAILABLE', message: 'Database temporarily unavailable' };
+    case 'NOT_READY':
+      return { status: 503, code: 'SERVICE_UNAVAILABLE', message: 'Service not ready' };
+    default:
+      return { status: 500, code: 'INTERNAL_ERROR', message: 'Database operation failed' };
+  }
+}
+
 interface PgPool {
   query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
   end: () => Promise<void>;
   on: (event: 'error', listener: (err: Error) => void) => void;
+  connect: () => Promise<{ query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; release: () => void }>;
 }
 
 let pgPool: PgPool | null = null;
@@ -399,19 +472,20 @@ function hashToken(token: string): string {
 }
 
 async function persistRefreshToken(entry: RefreshTokenEntry): Promise<void> {
-  if (!pgPool || !pgReady) return; // Dev mode without DB - skip persistence
+  if (!pgPool || !pgReady) { console.error('[auth-service] Cannot persist refresh token: PostgreSQL not ready'); throw new Error('PG_NOT_READY'); }
   try {
     await queryWithRetry(
       `INSERT INTO refresh_tokens (token_hash, user_id, family_id, revoked, used, expires_at, issued_at)
-       VALUES ($1, $2, $3, $4, $5, to_timestamp($6/1000), to_timestamp($7/1000))
+       VALUES ($1, $2, $3, $4, $5, to_timestamp($6), to_timestamp($7))
        ON CONFLICT (token_hash) DO UPDATE SET
          revoked = EXCLUDED.revoked,
          used = EXCLUDED.used`,
-      [hashToken(entry.token), entry.userId, entry.familyId, entry.revoked, entry.used, entry.expiresAt, entry.issuedAt]
+      [hashToken(entry.token), entry.userId, entry.familyId, entry.revoked, entry.used, Math.floor(entry.expiresAt / 1000), Math.floor(entry.issuedAt / 1000)]
     );
   } catch (err) {
     console.error('[auth-service] Failed to persist refresh token:', err);
-    // Don't throw - in-memory store is still functional
+    // Throw classified error so callers can handle properly (Issue D: never silently swallow DB write failures)
+    throw classifyPgError(err);
   }
 }
 
@@ -464,6 +538,8 @@ async function updateRefreshTokenInDb(tokenHash: string, updates: { revoked?: bo
     );
   } catch (err) {
     console.error('[auth-service] Failed to update refresh token in DB:', err);
+    // Throw classified error so callers can handle properly (Issue D: never silently swallow DB write failures)
+    throw classifyPgError(err);
   }
 }
 
@@ -476,6 +552,8 @@ async function revokeFamilyInDb(familyId: string): Promise<void> {
     );
   } catch (err) {
     console.error('[auth-service] Failed to revoke family in DB:', err);
+    // Throw classified error so callers can handle properly (Issue D: never silently swallow DB write failures)
+    throw classifyPgError(err);
   }
 }
 
@@ -488,6 +566,8 @@ async function revokeAllForUserInDb(userId: string): Promise<void> {
     );
   } catch (err) {
     console.error('[auth-service] Failed to revoke all tokens for user in DB:', err);
+    // Throw classified error so callers can handle properly (Issue D: never silently swallow DB write failures)
+    throw classifyPgError(err);
   }
 }
 
@@ -868,38 +948,108 @@ async function handleRegister(req: http.IncomingMessage, res: http.ServerRespons
   // SECURITY: Server-side role enforcement - ignore client-provided role, default to 'Customer'
   const role = 'Customer';
   const email = String(body.email ?? '').trim() || undefined;
+  // Allow optional tenantId for admin-created users (must be valid UUID if provided)
+  const tenantIdInput = String(body.tenantId ?? '').trim() || DEFAULT_TENANT_ID;
+
   if (!username || !password) { errorJson(res, 400, 'INVALID_REQUEST', 'username and password required', correlationId); return; }
   if (getCredentialByUsername(username)) { errorJson(res, 409, 'CONFLICT', 'username already exists', correlationId); return; }
   if (password.length < 8) { errorJson(res, 400, 'INVALID_REQUEST', 'password must be at least 8 characters', correlationId); return; }
+  if (!tenantIdInput) { errorJson(res, 400, 'INVALID_REQUEST', 'tenantId required (set DEFAULT_TENANT_ID or provide in request)', correlationId); return; }
+
+  // Validate tenant ID format (UUID)
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuidRegex.test(tenantIdInput)) {
+    errorJson(res, 400, 'INVALID_REQUEST', 'invalid tenantId format', correlationId);
+    return;
+  }
 
   const credential = createCredential(username, password, role, email);
 
-  // Insert user into PostgreSQL for persistent tenant relationship
-  if (pgPool && pgReady && DEFAULT_TENANT_ID) {
-    try {
-      await queryWithRetry(
-        `INSERT INTO users (id, tenant_id, email, name, role, status, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7/1000), to_timestamp($7/1000))
-         ON CONFLICT (id) DO NOTHING`,
-        [credential.userId, DEFAULT_TENANT_ID, email ?? null, username, role, 'pending', Date.now()]
-      );
-      console.log(`[auth-service] User ${credential.userId} inserted into PostgreSQL with tenant ${DEFAULT_TENANT_ID}`);
-    } catch (err) {
-      console.error('[auth-service] Failed to insert user into PostgreSQL:', err);
-      // Don't fail registration - in-memory store still works for dev mode
-    }
-  } else if (!DEFAULT_TENANT_ID) {
-    console.warn('[auth-service] DEFAULT_TENANT_ID not set - user not inserted into PostgreSQL (dev mode)');
+  // ATOMIC REGISTRATION TRANSACTION (Issue A)
+  // Use a dedicated client from the pool for the transaction
+  if (!pgPool || !pgReady) {
+    // Dev mode without DB - still create in-memory credential but warn
+    console.warn('[auth-service] PostgreSQL not ready - registration in dev mode only (no DB persistence)');
+    const verifyToken = makeOneTimeToken(verifyTokens, credential.userId, JWT_VERIFY_TTL_SECONDS);
+    logSecurityEvent('account_registered', { userId: credential.userId, username: credential.username, ip, correlationId, detail: { role, emailVerified: false, devMode: true } });
+    json(res, 201, {
+      user: { id: credential.userId, username: credential.username, role: credential.role, status: credential.status, emailVerified: credential.emailVerified },
+      verifyToken,
+      message: 'registration complete; verify email to activate account',
+    }, correlationId);
+    return;
   }
 
-  const verifyToken = makeOneTimeToken(verifyTokens, credential.userId, JWT_VERIFY_TTL_SECONDS);
-  // Provider-neutral: verification email would be sent here. Token is logged for dev retrieval.
-  logSecurityEvent('account_registered', { userId: credential.userId, username: credential.username, ip, correlationId, detail: { role, emailVerified: false } });
-  json(res, 201, {
-    user: { id: credential.userId, username: credential.username, role: credential.role, status: credential.status, emailVerified: credential.emailVerified },
-    verifyToken, // dev-only: in production this is delivered out-of-band via email
-    message: 'registration complete; verify email to activate account',
-  }, correlationId);
+  const client = await pgPool.connect();
+  try {
+    await client.query('BEGIN');
+
+    // 1. Verify tenant exists and is active (with FOR UPDATE to prevent race)
+    const tenantResult = await client.query(
+      'SELECT id, status FROM tenants WHERE id = $1 FOR UPDATE',
+      [tenantIdInput]
+    );
+    if (tenantResult.rows.length === 0) {
+      await client.query('ROLLBACK');
+      errorJson(res, 400, 'INVALID_REQUEST', 'tenant not found', correlationId);
+      return;
+    }
+    if (tenantResult.rows[0].status !== 'active') {
+      await client.query('ROLLBACK');
+      errorJson(res, 403, 'TENANT_INACTIVE', 'tenant is not active', correlationId);
+      return;
+    }
+    const tenantId = tenantResult.rows[0].id;
+
+    // 2. Create user (unique constraint on email+tenant_id prevents duplicates - Issue C)
+    const userResult = await client.query(
+      `INSERT INTO users (id, tenant_id, email, name, role, status, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7), to_timestamp($7))
+       RETURNING id, email, name, role, tenant_id, status, created_at`,
+      [credential.userId, tenantId, email ?? null, username, role, 'pending', Math.floor(Date.now() / 1000)]
+    );
+
+    await client.query('COMMIT');
+
+    // Only after successful commit: return 201 and issue verification token
+    const verifyToken = makeOneTimeToken(verifyTokens, credential.userId, JWT_VERIFY_TTL_SECONDS);
+    logSecurityEvent('account_registered', { userId: credential.userId, username: credential.username, ip, correlationId, detail: { role, emailVerified: false, tenantId } });
+    json(res, 201, {
+      user: {
+        id: userResult.rows[0].id,
+        username: credential.username,
+        role: userResult.rows[0].role,
+        status: userResult.rows[0].status,
+        emailVerified: credential.emailVerified,
+        tenantId: userResult.rows[0].tenant_id
+      },
+      verifyToken, // dev-only: in production this is delivered out-of-band via email
+      message: 'registration complete; verify email to activate account',
+    }, correlationId);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {}); // Best effort rollback
+
+    // Classify and map database write errors (Issue D)
+    const dbError = classifyPgError(err);
+    const httpError = mapDbWriteErrorToHttp(dbError);
+
+    logSecurityEvent('registration_failed', {
+      username,
+      ip,
+      correlationId,
+      detail: {
+        errorCode: dbError.code,
+        pgCode: dbError.pgCode,
+        constraint: dbError.constraint,
+        message: dbError.message
+      }
+    });
+
+    errorJson(res, httpError.status, httpError.code, httpError.message, correlationId);
+    return;
+  } finally {
+    client.release();
+  }
 }
 
 // POST /api/v1/auth/login
@@ -997,94 +1147,156 @@ async function handleRefresh(req: http.IncomingMessage, res: http.ServerResponse
     return;
   }
 
-  // Try lookup by plain token first (in-memory tokens), then by hash (persisted tokens)
-  let entry = refreshTokens.get(refreshToken);
-  if (!entry) {
-    const tokenHash = hashToken(refreshToken);
-    entry = refreshTokens.get(tokenHash);
-  }
-  if (!entry) {
-    logSecurityEvent('refresh_unknown_token', { ip, correlationId });
-    errorJson(res, 401, 'UNAUTHORIZED', 'invalid refresh token', correlationId);
-    return;
-  }
-  if (entry.revoked) {
-    // Reuse of a revoked token => revoke the entire family (token theft / reuse detection).
-    revokeFamily(entry.familyId);
-    logSecurityEvent('refresh_revoked_token_reuse', { userId: entry.userId, ip, correlationId, detail: { familyId: entry.familyId } });
-    errorJson(res, 401, 'REFRESH_REVOKED', 'refresh token revoked; family revoked', correlationId);
-    return;
-  }
-  if (entry.used) {
-    // Reuse of an already-used (rotated) token => revoke the entire family.
-    revokeFamily(entry.familyId);
-    logSecurityEvent('refresh_used_token_reuse', { userId: entry.userId, ip, correlationId, detail: { familyId: entry.familyId } });
-    errorJson(res, 401, 'REFRESH_REUSE_DETECTED', 'refresh token reuse detected; family revoked', correlationId);
-    return;
-  }
-  if (Date.now() >= entry.expiresAt) {
-    entry.revoked = true;
-    logSecurityEvent('refresh_expired', { userId: entry.userId, ip, correlationId });
-    errorJson(res, 401, 'TOKEN_EXPIRED', 'refresh token expired', correlationId);
-    return;
-  }
+  const tokenHash = hashToken(refreshToken);
 
-  const credential = getCredentialByUserId(entry.userId);
-  if (!credential || credential.status === 'disabled' || credential.status === 'locked') {
-    revokeFamily(entry.familyId);
-    logSecurityEvent('refresh_account_ineligible', { userId: entry.userId, ip, correlationId, detail: { status: credential?.status } });
-    errorJson(res, 401, 'UNAUTHORIZED', 'account not eligible for refresh', correlationId);
-    return;
-  }
+  // ATOMIC REFRESH TOKEN ROTATION (Issue B)
+  // Use a conditional UPDATE that atomically:
+  // 1. Checks token exists AND not used AND not revoked AND not expired
+  // 2. Marks it as used AND records the new token hash it was replaced by
+  // 3. Returns the token data (user_id, family_id, expires_at)
+  // This prevents race conditions where two concurrent requests could both consume the same token.
+  let rotationResult: { rows: Record<string, unknown>[] } | null = null;
+  let newTokenHash: string | null = null;
 
-  // Look up current tenantId from authoritative database (never trust in-memory or incoming token)
-  // CRITICAL: Validate tenant BEFORE marking token as used (atomicity requirement)
-  let tenantId: string;
   try {
-    tenantId = await getUserTenantId(entry.userId);
-  } catch (err) {
-    if (err instanceof TenantLookupError) {
-      logSecurityEvent('refresh_tenant_lookup_failed', { userId: entry.userId, ip, correlationId, detail: { code: err.code, message: err.message } });
-      // Fail closed: do NOT mark token as used, do NOT issue new tokens
-      // Map error codes to appropriate HTTP responses
-      const errorMap: Record<TenantLookupErrorCode, { status: number; code: string; message: string }> = {
-        'NOT_READY': { status: 503, code: 'SERVICE_UNAVAILABLE', message: 'authentication service not ready' },
-        'PG_UNAVAILABLE': { status: 503, code: 'SERVICE_UNAVAILABLE', message: 'tenant lookup unavailable' },
-        'PG_QUERY_FAILED': { status: 500, code: 'INTERNAL_ERROR', message: 'tenant lookup failed' },
-        'USER_NOT_FOUND': { status: 401, code: 'UNAUTHORIZED', message: 'user not found' },
-        'USER_INACTIVE': { status: 403, code: 'ACCOUNT_INACTIVE', message: 'account inactive' },
-        'TENANT_MISSING': { status: 403, code: 'TENANT_MISSING', message: 'tenant assignment missing' },
-        'TENANT_INACTIVE': { status: 403, code: 'TENANT_INACTIVE', message: 'tenant inactive' },
-        'INVALID_TENANT_ID': { status: 500, code: 'INTERNAL_ERROR', message: 'invalid tenant configuration' },
-        'INTERNAL_AUTH_FAILURE': { status: 500, code: 'INTERNAL_ERROR', message: 'internal authentication failure' },
+    // Generate new refresh token first
+    const newRefreshToken = base64Url(crypto.randomBytes(32));
+    newTokenHash = hashToken(newRefreshToken);
+
+    // Atomic rotation using conditional UPDATE with RETURNING
+    // This is the critical section - only ONE request can succeed
+    rotationResult = await queryWithRetry(
+      `UPDATE refresh_tokens
+       SET used = TRUE,
+           replaced_by_token_hash = $1,
+           updated_at = NOW()
+       WHERE token_hash = $2
+         AND used = FALSE
+         AND revoked = FALSE
+         AND expires_at > NOW()
+       RETURNING user_id, family_id, expires_at`,
+      [newTokenHash, tokenHash]
+    );
+
+    // If atomic rotation succeeded, we have the user_id and family_id from DB
+    if (rotationResult && rotationResult.rows.length > 0) {
+      const firstRow = rotationResult.rows[0] as Record<string, unknown>;
+      const dbUserId = String(firstRow.user_id);
+      const dbFamilyId = String(firstRow.family_id);
+
+      // Verify account status from in-memory credential store (fast path)
+      const credential = getCredentialByUserId(dbUserId);
+      if (!credential || credential.status === 'disabled' || credential.status === 'locked') {
+        // Revoke the entire family in DB since account is ineligible
+        await queryWithRetry(
+          `UPDATE refresh_tokens SET revoked = TRUE WHERE family_id = $1 AND revoked = FALSE`,
+          [dbFamilyId]
+        ).catch(() => {});
+        logSecurityEvent('refresh_account_ineligible', { userId: dbUserId, ip, correlationId, detail: { status: credential?.status, familyId: dbFamilyId } });
+        errorJson(res, 401, 'UNAUTHORIZED', 'account not eligible for refresh', correlationId);
+        return;
+      }
+
+      // Look up current tenantId from authoritative database
+      let tenantId: string;
+      try {
+        tenantId = await getUserTenantId(dbUserId);
+      } catch (err) {
+        if (err instanceof TenantLookupError) {
+          logSecurityEvent('refresh_tenant_lookup_failed', { userId: dbUserId, ip, correlationId, detail: { code: err.code, message: err.message } });
+          // Revoke the new token we just tried to issue
+          await updateRefreshTokenInDb(newTokenHash, { revoked: true }).catch(() => {});
+          const errorMap: Record<TenantLookupErrorCode, { status: number; code: string; message: string }> = {
+            'NOT_READY': { status: 503, code: 'SERVICE_UNAVAILABLE', message: 'authentication service not ready' },
+            'PG_UNAVAILABLE': { status: 503, code: 'SERVICE_UNAVAILABLE', message: 'tenant lookup unavailable' },
+            'PG_QUERY_FAILED': { status: 500, code: 'INTERNAL_ERROR', message: 'tenant lookup failed' },
+            'USER_NOT_FOUND': { status: 401, code: 'UNAUTHORIZED', message: 'user not found' },
+            'USER_INACTIVE': { status: 403, code: 'ACCOUNT_INACTIVE', message: 'account inactive' },
+            'TENANT_MISSING': { status: 403, code: 'TENANT_MISSING', message: 'tenant assignment missing' },
+            'TENANT_INACTIVE': { status: 403, code: 'TENANT_INACTIVE', message: 'tenant inactive' },
+            'INVALID_TENANT_ID': { status: 500, code: 'INTERNAL_ERROR', message: 'invalid tenant configuration' },
+            'INTERNAL_AUTH_FAILURE': { status: 500, code: 'INTERNAL_ERROR', message: 'internal authentication failure' },
+            'NOT_READY': { status: 503, code: 'SERVICE_UNAVAILABLE', message: 'authentication service not ready' },
+          };
+          const mapped = errorMap[err.code] || { status: 500, code: 'INTERNAL_ERROR', message: 'internal authentication failure' };
+          errorJson(res, mapped.status, mapped.code, mapped.message, correlationId);
+          return;
+        }
+        throw err;
+      }
+
+      // Persist the new refresh token (using the SAME family_id from rotated token)
+      const now = Date.now();
+      const newEntry: RefreshTokenEntry = {
+        token: newRefreshToken,
+        userId: dbUserId,
+        familyId: dbFamilyId,
+        revoked: false,
+        used: false,
+        expiresAt: now + JWT_REFRESH_TTL_SECONDS * 1000,
+        issuedAt: now,
       };
-      const mapped = errorMap[err.code] || { status: 500, code: 'INTERNAL_ERROR', message: 'internal authentication failure' };
-      errorJson(res, mapped.status, mapped.code, mapped.message, correlationId);
+
+      try {
+        await persistRefreshToken(newEntry);
+        // Also update in-memory cache
+        refreshTokens.set(newRefreshToken, newEntry);
+        const oldEntry = refreshTokens.get(refreshToken) ?? refreshTokens.get(tokenHash);
+        if (oldEntry) oldEntry.used = true;
+
+        const accessToken = signJwt({ sub: dbUserId, role: credential.role, tenantId });
+        logSecurityEvent('refresh_rotated', { userId: dbUserId, ip, correlationId, detail: { familyId: dbFamilyId, tenantId, newTokenHash } });
+        json(res, 200, {
+          access_token: accessToken,
+          refresh_token: newRefreshToken,
+          token_type: 'Bearer',
+          expires_in: JWT_TTL_SECONDS,
+        }, correlationId);
+        return;
+      } catch (err) {
+        const dbError = classifyPgError(err);
+        const httpError = mapDbWriteErrorToHttp(dbError);
+        logSecurityEvent('refresh_new_token_persist_failed', { userId: dbUserId, ip, correlationId, detail: { errorCode: dbError.code, message: dbError.message } });
+        errorJson(res, httpError.status, httpError.code, httpError.message, correlationId);
+        return;
+      }
+    }
+  } catch (err) {
+    const dbError = classifyPgError(err);
+    const httpError = mapDbWriteErrorToHttp(dbError);
+    logSecurityEvent('refresh_rotation_db_error', { ip, correlationId, detail: { errorCode: dbError.code, message: dbError.message } });
+    errorJson(res, httpError.status, httpError.code, httpError.message, correlationId);
+    return;
+  }
+
+  // If rotationResult was empty (0 rows updated), token was invalid, revoked, used, or expired.
+  // Check in-memory entry for specific error reason
+  let entry = refreshTokens.get(refreshToken) ?? refreshTokens.get(tokenHash);
+
+  if (entry) {
+    if (entry.revoked) {
+      revokeFamily(entry.familyId);
+      logSecurityEvent('refresh_revoked_token_reuse', { userId: entry.userId, ip, correlationId, detail: { familyId: entry.familyId } });
+      errorJson(res, 401, 'REFRESH_REVOKED', 'refresh token revoked; family revoked', correlationId);
       return;
     }
-    // Unexpected error - fail closed
-    logSecurityEvent('refresh_tenant_lookup_unexpected_error', { userId: entry.userId, ip, correlationId, detail: { error: String(err) } });
-    errorJson(res, 500, 'INTERNAL_ERROR', 'internal authentication failure', correlationId);
-    return;
+    if (entry.used) {
+      revokeFamily(entry.familyId);
+      logSecurityEvent('refresh_used_token_reuse', { userId: entry.userId, ip, correlationId, detail: { familyId: entry.familyId } });
+      errorJson(res, 401, 'REFRESH_REUSE_DETECTED', 'refresh token reuse detected; family revoked', correlationId);
+      return;
+    }
+    if (Date.now() >= entry.expiresAt) {
+      entry.revoked = true;
+      logSecurityEvent('refresh_expired', { userId: entry.userId, ip, correlationId });
+      errorJson(res, 401, 'TOKEN_EXPIRED', 'refresh token expired', correlationId);
+      return;
+    }
   }
 
-  // Tenant validation succeeded - NOW mark token as used (atomicity: validate first, then consume)
-  entry.used = true;
-  // Persist used status to PostgreSQL
-  await updateRefreshTokenInDb(hashToken(refreshToken), { used: true });
-
-  const { token: newRefreshToken } = makeRefreshToken(entry.userId, entry.familyId);
-  const accessToken = signJwt({ sub: entry.userId, role: credential.role, tenantId });
-  logSecurityEvent('refresh_rotated', { userId: entry.userId, ip, correlationId, detail: { familyId: entry.familyId, tenantId } });
-  json(res, 200, {
-    access_token: accessToken,
-    refresh_token: newRefreshToken,
-    token_type: 'Bearer',
-    expires_in: JWT_TTL_SECONDS,
-  }, correlationId);
+  logSecurityEvent('refresh_invalid_token', { ip, correlationId, detail: { reason: 'token not found or already consumed' } });
+  errorJson(res, 401, 'UNAUTHORIZED', 'invalid refresh token', correlationId);
 }
-
-// GET /api/v1/auth/jwks
 async function handleJwks(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   json(res, 200, getJwks(), getCorrelationId(req));
 }
