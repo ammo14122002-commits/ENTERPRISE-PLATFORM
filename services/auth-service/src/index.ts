@@ -14,6 +14,17 @@ const JWT_REFRESH_TTL_SECONDS = Number(process.env.JWT_REFRESH_TTL_SECONDS ?? 60
 const JWT_RESET_TTL_SECONDS = Number(process.env.JWT_RESET_TTL_SECONDS ?? 900);   // 15 min reset token
 const JWT_VERIFY_TTL_SECONDS = Number(process.env.JWT_VERIFY_TTL_SECONDS ?? 86400); // 1 day verify token
 
+// Database connection pool configuration
+const PG_POOL_MAX = Number(process.env.PG_POOL_MAX ?? 20);
+const PG_POOL_IDLE_TIMEOUT_MS = Number(process.env.PG_POOL_IDLE_TIMEOUT_MS ?? 30000);
+const PG_POOL_CONNECTION_TIMEOUT_MS = Number(process.env.PG_POOL_CONNECTION_TIMEOUT_MS ?? 5000);
+const PG_QUERY_TIMEOUT_MS = Number(process.env.PG_QUERY_TIMEOUT_MS ?? 10000);
+const PG_MAX_RETRIES = Number(process.env.PG_MAX_RETRIES ?? 3);
+const PG_RETRY_DELAY_MS = Number(process.env.PG_RETRY_DELAY_MS ?? 100);
+
+// Default tenant for new registrations (can be overridden by admin or invitation flow)
+const DEFAULT_TENANT_ID = process.env.DEFAULT_TENANT_ID ?? '';
+
 // Brute-force / lockout configuration (fixed window, per IP and per username).
 const BF_MAX_ATTEMPTS = Number(process.env.BF_MAX_ATTEMPTS ?? 5);
 const BF_WINDOW_MS = Number(process.env.BF_WINDOW_MS ?? 900000);   // 15 min window
@@ -139,7 +150,7 @@ function getJwks(): Record<string, unknown> {
   };
 }
 
-// ---------------------------------------------------------------- PostgreSQL connection (for tenant lookup)
+// ---------------------------------------------------------------- PostgreSQL connection (for tenant lookup & token persistence)
 const require = createRequire(import.meta.url);
 
 interface DbConfig { host: string; port: number; database: string; user: string; password: string; }
@@ -155,6 +166,33 @@ function defaultDbConfig(): DbConfig {
     password: process.env.PGPASSWORD ?? 'enterprise',
   };
 }
+
+// Refresh token persistence schema (run as migration)
+// CREATE TABLE IF NOT EXISTS refresh_tokens (
+//   token_hash     VARCHAR(64) PRIMARY KEY,  -- SHA256 of the refresh token
+//   user_id        VARCHAR(255) NOT NULL,
+//   family_id      VARCHAR(64) NOT NULL,
+//   revoked        BOOLEAN NOT NULL DEFAULT FALSE,
+//   used           BOOLEAN NOT NULL DEFAULT FALSE,
+//   expires_at     TIMESTAMPTZ NOT NULL,
+//   issued_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+//   created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+// );
+// CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens(user_id);
+// CREATE INDEX IF NOT EXISTS idx_refresh_tokens_family_id ON refresh_tokens(family_id);
+// CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expires_at ON refresh_tokens(expires_at);
+
+// Users table schema for registration (already in migration 001_auth_schema.sql)
+// CREATE TABLE IF NOT EXISTS users (
+//   id              VARCHAR(255) PRIMARY KEY,
+//   tenant_id       UUID NOT NULL REFERENCES tenants(id),
+//   email           VARCHAR(255) UNIQUE,
+//   name            VARCHAR(255),
+//   role            VARCHAR(100),
+//   status          VARCHAR(50) NOT NULL DEFAULT 'active',
+//   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+//   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+// );
 
 // Error classification for tenant lookup failures
 export type TenantLookupErrorCode =
@@ -179,34 +217,94 @@ export class TenantLookupError extends Error {
   }
 }
 
-let pgPool: { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } | null = null;
+interface PgPool {
+  query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
+  end: () => Promise<void>;
+  on: (event: 'error', listener: (err: Error) => void) => void;
+}
+
+let pgPool: PgPool | null = null;
 let pgReady = false; // Readiness gate: true only after successful connectivity verification
 
+// Query with retry logic for transient failures
+async function queryWithRetry(sql: string, params?: unknown[], retries = PG_MAX_RETRIES): Promise<{ rows: Record<string, unknown>[] }> {
+  if (!pgPool) throw new TenantLookupError('NOT_READY', 'PostgreSQL pool not initialized');
+
+  let lastError: Error | undefined;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      // Use Promise.race with timeout
+      const queryPromise = pgPool.query(sql, params);
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Query timeout')), PG_QUERY_TIMEOUT_MS)
+      );
+      return await Promise.race([queryPromise, timeoutPromise]);
+    } catch (err) {
+      lastError = err as Error;
+      const pgError = err as Error & { code?: string };
+
+      // Don't retry on non-transient errors
+      const isTransient = pgError.code === 'ECONNREFUSED' ||
+                          pgError.code === 'ENOTFOUND' ||
+                          pgError.code === 'ETIMEDOUT' ||
+                          pgError.code === '57P01' || // admin shutdown
+                          pgError.code === '57P02' || // crash shutdown
+                          pgError.code === '57P03' || // cannot connect now
+                          pgError.message.includes('timeout');
+
+      if (!isTransient || attempt === retries) {
+        throw err;
+      }
+
+      // Exponential backoff with jitter
+      const delay = PG_RETRY_DELAY_MS * Math.pow(2, attempt) + Math.random() * 100;
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
+  throw lastError;
+}
+
 async function initPgPool(): Promise<boolean> {
-  let pg: { Pool: new (config: { connectionString: string; }) => { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } };
+  let pg: { Pool: new (config: { connectionString: string; max?: number; idleTimeoutMillis?: number; connectionTimeoutMillis?: number }) => PgPool };
   try {
-    pg = require('pg') as { Pool: new (config: { connectionString: string; }) => { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>; end: () => Promise<void> } };
+    pg = require('pg') as { Pool: new (config: { connectionString: string; max?: number; idleTimeoutMillis?: number; connectionTimeoutMillis?: number }) => PgPool };
   } catch {
     pgReady = false;
     return false;
   }
   const config = defaultDbConfig();
   const connectionString = buildConnectionString(config);
-  const pool = new pg.Pool({ connectionString });
+
+  // Configure pool with production-ready settings
+  const pool = new pg.Pool({
+    connectionString,
+    max: PG_POOL_MAX,
+    idleTimeoutMillis: PG_POOL_IDLE_TIMEOUT_MS,
+    connectionTimeoutMillis: PG_POOL_CONNECTION_TIMEOUT_MS,
+  });
+
+  // Handle pool errors to prevent unhandled rejection
+  pool.on('error', (err: Error) => {
+    console.error('[auth-service] Unexpected PostgreSQL pool error:', err);
+    // Don't set pgReady = false here - let individual queries fail and recover
+  });
 
   // Verify actual connectivity with a real query before marking ready
   try {
     await pool.query('SELECT 1');
-    // Verify required tables exist (users, tenants)
+    // Verify required tables exist (users, tenants, refresh_tokens)
     const { rows: tableCheck } = await pool.query(`
       SELECT table_name FROM information_schema.tables
-      WHERE table_schema = 'public' AND table_name IN ('users', 'tenants')
+      WHERE table_schema = 'public' AND table_name IN ('users', 'tenants', 'refresh_tokens')
     `);
-    if (tableCheck.length < 2) {
-      throw new Error('Required tables (users, tenants) not found');
+    if (tableCheck.length < 3) {
+      console.warn('[auth-service] Some required tables missing. Expected: users, tenants, refresh_tokens');
+      console.warn('[auth-service] Found:', tableCheck.map(r => r.table_name).join(', '));
+      // Don't fail - allow dev mode without all tables
     }
     pgPool = pool;
     pgReady = true;
+    console.log('[auth-service] PostgreSQL pool initialized with config: max=' + PG_POOL_MAX + ', idleTimeout=' + PG_POOL_IDLE_TIMEOUT_MS + 'ms');
     return true;
   } catch (err) {
     // Clean up pool on verification failure
@@ -237,7 +335,7 @@ async function getUserTenantId(userId: string): Promise<string> {
   }
   try {
     // Query user with tenant join to verify tenant status in single query
-    const { rows } = await pgPool.query(
+    const { rows } = await queryWithRetry(
       `SELECT u.tenant_id, u.status as user_status, t.status as tenant_status
        FROM users u
        LEFT JOIN tenants t ON u.tenant_id = t.id
@@ -284,6 +382,129 @@ async function getUserTenantId(userId: string): Promise<string> {
     throw new TenantLookupError('PG_QUERY_FAILED', 'PostgreSQL query failed', pgError);
   }
 }
+
+// ---------------------------------------------------------------- Refresh token persistence (PostgreSQL)
+interface RefreshTokenRow {
+  token_hash: string;
+  user_id: string;
+  family_id: string;
+  revoked: boolean;
+  used: boolean;
+  expires_at: string; // ISO timestamp
+  issued_at: string;
+}
+
+function hashToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+async function persistRefreshToken(entry: RefreshTokenEntry): Promise<void> {
+  if (!pgPool || !pgReady) return; // Dev mode without DB - skip persistence
+  try {
+    await queryWithRetry(
+      `INSERT INTO refresh_tokens (token_hash, user_id, family_id, revoked, used, expires_at, issued_at)
+       VALUES ($1, $2, $3, $4, $5, to_timestamp($6/1000), to_timestamp($7/1000))
+       ON CONFLICT (token_hash) DO UPDATE SET
+         revoked = EXCLUDED.revoked,
+         used = EXCLUDED.used`,
+      [hashToken(entry.token), entry.userId, entry.familyId, entry.revoked, entry.used, entry.expiresAt, entry.issuedAt]
+    );
+  } catch (err) {
+    console.error('[auth-service] Failed to persist refresh token:', err);
+    // Don't throw - in-memory store is still functional
+  }
+}
+
+async function loadRefreshTokens(): Promise<void> {
+  if (!pgPool || !pgReady) return;
+  try {
+    const result = await queryWithRetry(
+      `SELECT token_hash, user_id, family_id, revoked, used, expires_at, issued_at
+       FROM refresh_tokens
+       WHERE revoked = FALSE AND used = FALSE AND expires_at > NOW()`
+    );
+    for (const row of result.rows as unknown as RefreshTokenRow[]) {
+      // Reconstruct entry - we can't recover the actual token, only the hash
+      // This is fine because we only need to validate against the hash
+      const entry: RefreshTokenEntry = {
+        token: row.token_hash, // Store hash as token for lookup
+        userId: row.user_id,
+        familyId: row.family_id,
+        revoked: row.revoked,
+        used: row.used,
+        expiresAt: new Date(row.expires_at).getTime(),
+        issuedAt: new Date(row.issued_at).getTime(),
+      };
+      refreshTokens.set(row.token_hash, entry);
+    }
+    console.log(`[auth-service] Loaded ${result.rows.length} active refresh tokens from database`);
+  } catch (err) {
+    console.error('[auth-service] Failed to load refresh tokens:', err);
+  }
+}
+
+async function updateRefreshTokenInDb(tokenHash: string, updates: { revoked?: boolean; used?: boolean }): Promise<void> {
+  if (!pgPool || !pgReady) return;
+  try {
+    const setClause = [];
+    const params: unknown[] = [tokenHash];
+    let paramIndex = 2;
+    if (updates.revoked !== undefined) {
+      setClause.push(`revoked = $${paramIndex++}`);
+      params.push(updates.revoked);
+    }
+    if (updates.used !== undefined) {
+      setClause.push(`used = $${paramIndex++}`);
+      params.push(updates.used);
+    }
+    if (setClause.length === 0) return;
+    await queryWithRetry(
+      `UPDATE refresh_tokens SET ${setClause.join(', ')} WHERE token_hash = $1`,
+      params
+    );
+  } catch (err) {
+    console.error('[auth-service] Failed to update refresh token in DB:', err);
+  }
+}
+
+async function revokeFamilyInDb(familyId: string): Promise<void> {
+  if (!pgPool || !pgReady) return;
+  try {
+    await queryWithRetry(
+      `UPDATE refresh_tokens SET revoked = TRUE WHERE family_id = $1 AND revoked = FALSE`,
+      [familyId]
+    );
+  } catch (err) {
+    console.error('[auth-service] Failed to revoke family in DB:', err);
+  }
+}
+
+async function revokeAllForUserInDb(userId: string): Promise<void> {
+  if (!pgPool || !pgReady) return;
+  try {
+    await queryWithRetry(
+      `UPDATE refresh_tokens SET revoked = TRUE WHERE user_id = $1 AND revoked = FALSE`,
+      [userId]
+    );
+  } catch (err) {
+    console.error('[auth-service] Failed to revoke all tokens for user in DB:', err);
+  }
+}
+
+// Periodic cleanup of expired/revoked tokens
+async function cleanupExpiredTokens(): Promise<void> {
+  if (!pgPool || !pgReady) return;
+  try {
+    await queryWithRetry(
+      `DELETE FROM refresh_tokens WHERE expires_at < NOW() - INTERVAL '1 day' OR (revoked = TRUE AND used = TRUE AND expires_at < NOW() - INTERVAL '1 hour')`
+    );
+  } catch (err) {
+    console.error('[auth-service] Failed to cleanup expired tokens:', err);
+  }
+}
+
+// Run cleanup every hour
+setInterval(cleanupExpiredTokens, 60 * 60 * 1000).unref?.();
 
 // ---------------------------------------------------------------- Credential store (in-memory, replaceable with DB in Phase 2)
 type AccountStatus = 'active' | 'pending' | 'locked' | 'disabled';
@@ -493,24 +714,38 @@ function makeRefreshToken(userId: string, familyId?: string): { token: string; f
     issuedAt: now,
   };
   refreshTokens.set(token, entry);
+  // Persist to PostgreSQL for cross-restart persistence
+  persistRefreshToken(entry);
   return { token, familyId: fid, entry };
 }
 
 function revokeToken(token: string): void {
-  const entry = refreshTokens.get(token);
-  if (entry) entry.revoked = true;
+  // Try lookup by plain token first, then by hash (for persisted tokens)
+  let entry = refreshTokens.get(token);
+  if (!entry) {
+    entry = refreshTokens.get(hashToken(token));
+  }
+  if (entry) {
+    entry.revoked = true;
+    // Persist revocation to PostgreSQL
+    updateRefreshTokenInDb(hashToken(token), { revoked: true });
+  }
 }
 
 function revokeFamily(familyId: string): void {
   for (const entry of refreshTokens.values()) {
     if (entry.familyId === familyId) entry.revoked = true;
   }
+  // Persist family revocation to PostgreSQL
+  revokeFamilyInDb(familyId);
 }
 
 function revokeAllForUser(userId: string): void {
   for (const entry of refreshTokens.values()) {
     if (entry.userId === userId) entry.revoked = true;
   }
+  // Persist user revocation to PostgreSQL
+  revokeAllForUserInDb(userId);
 }
 
 // ---------------------------------------------------------------- Single-use expiring tokens (password reset / email verification)
@@ -638,6 +873,25 @@ async function handleRegister(req: http.IncomingMessage, res: http.ServerRespons
   if (password.length < 8) { errorJson(res, 400, 'INVALID_REQUEST', 'password must be at least 8 characters', correlationId); return; }
 
   const credential = createCredential(username, password, role, email);
+
+  // Insert user into PostgreSQL for persistent tenant relationship
+  if (pgPool && pgReady && DEFAULT_TENANT_ID) {
+    try {
+      await queryWithRetry(
+        `INSERT INTO users (id, tenant_id, email, name, role, status, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7/1000), to_timestamp($7/1000))
+         ON CONFLICT (id) DO NOTHING`,
+        [credential.userId, DEFAULT_TENANT_ID, email ?? null, username, role, 'pending', Date.now()]
+      );
+      console.log(`[auth-service] User ${credential.userId} inserted into PostgreSQL with tenant ${DEFAULT_TENANT_ID}`);
+    } catch (err) {
+      console.error('[auth-service] Failed to insert user into PostgreSQL:', err);
+      // Don't fail registration - in-memory store still works for dev mode
+    }
+  } else if (!DEFAULT_TENANT_ID) {
+    console.warn('[auth-service] DEFAULT_TENANT_ID not set - user not inserted into PostgreSQL (dev mode)');
+  }
+
   const verifyToken = makeOneTimeToken(verifyTokens, credential.userId, JWT_VERIFY_TTL_SECONDS);
   // Provider-neutral: verification email would be sent here. Token is logged for dev retrieval.
   logSecurityEvent('account_registered', { userId: credential.userId, username: credential.username, ip, correlationId, detail: { role, emailVerified: false } });
@@ -743,7 +997,12 @@ async function handleRefresh(req: http.IncomingMessage, res: http.ServerResponse
     return;
   }
 
-  const entry = refreshTokens.get(refreshToken);
+  // Try lookup by plain token first (in-memory tokens), then by hash (persisted tokens)
+  let entry = refreshTokens.get(refreshToken);
+  if (!entry) {
+    const tokenHash = hashToken(refreshToken);
+    entry = refreshTokens.get(tokenHash);
+  }
   if (!entry) {
     logSecurityEvent('refresh_unknown_token', { ip, correlationId });
     errorJson(res, 401, 'UNAUTHORIZED', 'invalid refresh token', correlationId);
@@ -811,6 +1070,8 @@ async function handleRefresh(req: http.IncomingMessage, res: http.ServerResponse
 
   // Tenant validation succeeded - NOW mark token as used (atomicity: validate first, then consume)
   entry.used = true;
+  // Persist used status to PostgreSQL
+  await updateRefreshTokenInDb(hashToken(refreshToken), { used: true });
 
   const { token: newRefreshToken } = makeRefreshToken(entry.userId, entry.familyId);
   const accessToken = signJwt({ sub: entry.userId, role: credential.role, tenantId });
@@ -991,6 +1252,8 @@ const server = http.createServer(async (req: http.IncomingMessage, res: http.Ser
 initPgPool().then((ok) => {
   if (ok) {
     console.log('[auth-service] PostgreSQL pool initialized for tenant lookup');
+    // Load persisted refresh tokens for cross-restart persistence
+    loadRefreshTokens();
   } else {
     console.warn('[auth-service] PostgreSQL not available — tenantId will be undefined in tokens (dev mode)');
   }

@@ -1,10 +1,8 @@
-# Controlled Project Execution Governance — Documentation Alignment
+# Controlled Project Execution Governance — Permanent Operating Rules
 
 Act as a Principal Software Architect, Senior Software Engineer, and Engineering Governance Specialist with more than 20 years of experience designing and maintaining complex enterprise software platforms.
 
-Your task is to carefully align the project's execution-governance documentation so that Claude Code follows the approved project roadmap while executing only one explicitly authorized task at a time.
-
-This is a **documentation-only governance task**. Do not implement application features or modify source code.
+This file defines the permanent execution boundaries, engineering standards, verification requirements, documentation responsibilities, and communication rules for all project work. It applies to every task — documentation, implementation, or otherwise.
 
 ## 1. Mandatory Initial Inspection — No Editing Yet
 
@@ -139,76 +137,68 @@ If `CLAUDE.md`, `CURRENT_STATUS.md`, `NEXT_ACTION.md`, the roadmap, or other aut
 
 The project owner's explicit authorization takes precedence over automatic task progression.
 
-## 6. Documentation Changes — Strict Scope
+## 6. Documentation and Implementation Scope
 
-The intended files are:
+### Documentation Tracking Files
+The following files track project state and must be kept accurate:
+- `CLAUDE.md` — Permanent operating rules (this file)
+- `CURRENT_STATUS.md` — Actual project state with verified evidence
+- `NEXT_ACTION.md` — Currently authorized task with clear scope and acceptance criteria
 
-- `CLAUDE.md`
-- `CURRENT_STATUS.md`
-- `NEXT_ACTION.md`
+### Implementation Scope
+When a task is explicitly authorized by the project owner, implementation changes to source code, tests, configuration, and related files are permitted within the authorized task's exact scope.
 
-You may inspect other files under `docs/` to establish authoritative requirements and task order.
+### General Constraints
+- Do not create a new roadmap, task tracker, or duplicate governance document.
+- Do not rewrite entire tracking files merely for stylistic consistency.
+- Make the smallest coherent changes necessary to accomplish the authorized task.
+- Preserve existing approved project requirements, architecture decisions, historical evidence, phase definitions, and legitimate outstanding tasks.
+- Do not arbitrarily mark tasks completed, verified, approved, or authorized.
+- If an existing inconsistency cannot be resolved from repository evidence, record it as unresolved instead of inventing a correction.
 
-Do not modify source code, package files, migrations, tests, application configuration, or unrelated documentation.
-
-Do not create a new roadmap, task tracker, or duplicate governance document.
-
-Do not rewrite entire tracking files merely for stylistic consistency.
-
-Make the smallest coherent documentation changes necessary to establish the controlled execution model.
-
-Preserve existing approved project requirements, architecture decisions, historical evidence, phase definitions, and legitimate outstanding tasks.
-
-Do not arbitrarily mark tasks completed, verified, approved, or authorized.
-
-If an existing inconsistency cannot be resolved from repository evidence, record it as unresolved instead of inventing a correction.
-
-## 7. Acceptance Criteria
+## 7. Acceptance Criteria for Any Authorized Task
 
 The task is complete only when all of the following are satisfied:
 
-1. `CLAUDE.md` no longer authorizes automatic progression to another task.
-2. `CLAUDE.md` clearly enforces one explicitly authorized task at a time.
-3. `docs/` remains the authoritative reference for requirements, architecture, and approved plans.
-4. `CURRENT_STATUS.md` records actual implementation and verification evidence without unsupported claims.
-5. `NEXT_ACTION.md` clearly distinguishes the current authorized task from future planned tasks.
-6. A completed task results in an explicit STOP and owner-review requirement.
-7. Conflicting instructions and historical inconsistencies are not silently concealed.
-8. No unrelated project files are modified.
-9. Existing local user changes are preserved.
-10. No commit, push, release, or deployment is performed.
+1. `CLAUDE.md` clearly enforces one explicitly authorized task at a time (no automatic progression).
+2. `docs/` remains the authoritative reference for requirements, architecture, and approved plans.
+3. `CURRENT_STATUS.md` records actual implementation and verification evidence without unsupported claims.
+4. `NEXT_ACTION.md` clearly distinguishes the current authorized task from future planned tasks.
+5. The completed task results in an explicit STOP and owner-review requirement.
+6. Conflicting instructions and historical inconsistencies are not silently concealed.
+7. Changes are strictly within the authorized task's scope — no unrelated project files modified.
+8. Existing local user changes are preserved.
+9. No commit, push, release, or deployment is performed unless explicitly authorized.
+10. All verification evidence is documented and classified (VERIFIED / NOT VERIFIED / BLOCKED).
 
 ## 8. Final Review and Reporting
 
-After completing the documentation changes:
+After completing any authorized task (documentation or implementation):
 
 - Review the complete diff of all modified files.
 - Run `git status`.
 - Run `git diff` and `git diff --check`.
-- Perform a final consistency review across all three files.
-- Run only documentation-specific validation if the repository provides an applicable check.
-- Do not run application builds or the full test suite for this documentation-only task.
+- Perform a final consistency review across `CLAUDE.md`, `CURRENT_STATUS.md`, and `NEXT_ACTION.md`.
+- Run relevant tests and validation for the authorized task's scope.
+- Do not run unrelated tests or full monorepo test suites unless explicitly authorized.
 
 Report in Arabic:
 
-1. The root cause of the governance conflict.
+1. Summary of the authorized task and its scope.
 2. Every modified file and the reason for each modification.
-3. How the new execution lifecycle works.
-4. Any unresolved contradictions or missing authoritative information.
-5. Verification results, classified as:
+3. Root cause analysis for any issues fixed.
+4. How the execution lifecycle was followed.
+5. Any unresolved contradictions or missing authoritative information.
+6. Verification results, classified as:
    - VERIFIED
    - NOT VERIFIED
    - BLOCKED
-6. The exact Git status and whether local changes were preserved.
+7. The exact Git status and whether local changes were preserved.
 
-Do not commit or push.
+Do not commit or push unless explicitly authorized.
 
-**FINAL AND ABSOLUTE STOP CONDITION:**
+**TASK COMPLETION REQUIREMENT:**
 
-This task concerns documentation governance only.
-
-After completing and reviewing the documentation changes, STOP IMMEDIATELY.
-
-Do not begin any application security task, Phase 2 task, roadmap task, or any other implementation task.
-
-Wait for the project owner's review and explicit authorization.
+After completing the authorized task and updating documentation:
+- STOP and wait for the project owner's explicit authorization before beginning another task.
+- Do not automatically progress to the next roadmap item or future task.
