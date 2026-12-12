@@ -204,7 +204,8 @@ export type TenantLookupErrorCode =
   | 'TENANT_INACTIVE'       // Tenant exists but status != 'active'
   | 'INVALID_TENANT_ID'     // tenant_id format invalid (not UUID)
   | 'INTERNAL_AUTH_FAILURE' // Unexpected error during lookup
-  | 'NOT_READY';            // Service not ready (DB not verified)
+  | 'NOT_READY'             // Service not ready (DB not verified)
+  | 'CONFLICT';             // Unique constraint violation (duplicate username/email)
 
 export class TenantLookupError extends Error {
   constructor(
@@ -365,12 +366,12 @@ async function initPgPool(): Promise<boolean> {
   // Verify actual connectivity with a real query before marking ready
   try {
     await pool.query('SELECT 1');
-    // Verify required tables exist (users, tenants, refresh_tokens)
+    // Verify required tables exist (users, tenants, credentials, refresh_tokens)
     const { rows: tableCheck } = await pool.query(`
       SELECT table_name FROM information_schema.tables
-      WHERE table_schema = 'public' AND table_name IN ('users', 'tenants', 'refresh_tokens')
+      WHERE table_schema = 'public' AND table_name IN ('users', 'tenants', 'credentials', 'refresh_tokens')
     `);
-    if (tableCheck.length < 3) {
+    if (tableCheck.length < 4) {
       console.warn('[auth-service] Some required tables missing. Expected: users, tenants, refresh_tokens');
       console.warn('[auth-service] Found:', tableCheck.map(r => r.table_name).join(', '));
       // Don't fail - allow dev mode without all tables
@@ -610,16 +611,54 @@ function makeUserId(): string {
   return `user_${base64Url(crypto.randomBytes(12))}`;
 }
 
-function getCredentialByUsername(username: string): Credential | undefined {
-  return credentials.get(username.toLowerCase());
+async function getCredentialByUsername(username: string): Promise<Credential | null> {
+  const lower = username.toLowerCase();
+  if (!pgPool || !pgReady) {
+    throw new TenantLookupError('NOT_READY', 'PostgreSQL not ready for credential lookup');
+  }
+  try {
+    const { rows } = await queryWithRetry(
+      `SELECT user_id, username, password_hash, salt, role, status, created_at, failed_attempts, locked_until, email_verified, email
+       FROM credentials WHERE username = $1`,
+      [lower]
+    );
+    if (rows.length > 0) {
+      return rowToCredential(rows[0] as { user_id: string; username: string; password_hash: string; salt: string; role: string; status: string; created_at: number; failed_attempts?: number; locked_until?: number | null; email_verified?: boolean; email?: string | null });
+    }
+    return null;
+  } catch (err) {
+    const pgError = err as Error & { code?: string };
+    if (pgError.code === 'ECONNREFUSED' || pgError.code === 'ENOTFOUND' || pgError.code === 'ETIMEDOUT') {
+      throw new TenantLookupError('PG_UNAVAILABLE', 'PostgreSQL connection unavailable for credential lookup', pgError);
+    }
+    throw new TenantLookupError('PG_QUERY_FAILED', 'PostgreSQL query failed for credential lookup', pgError);
+  }
 }
 
-function getCredentialByUserId(userId: string): Credential | undefined {
-  const username = byUserId.get(userId);
-  return username ? credentials.get(username) : undefined;
+async function getCredentialByUserId(userId: string): Promise<Credential | null> {
+  if (!pgPool || !pgReady) {
+    throw new TenantLookupError('NOT_READY', 'PostgreSQL not ready for credential lookup');
+  }
+  try {
+    const { rows } = await queryWithRetry(
+      `SELECT user_id, username, password_hash, salt, role, status, created_at, failed_attempts, locked_until, email_verified, email
+       FROM credentials WHERE user_id = $1`,
+      [userId]
+    );
+    if (rows.length > 0) {
+      return rowToCredential(rows[0] as { user_id: string; username: string; password_hash: string; salt: string; role: string; status: string; created_at: number; failed_attempts?: number; locked_until?: number | null; email_verified?: boolean; email?: string | null });
+    }
+    return null;
+  } catch (err) {
+    const pgError = err as Error & { code?: string };
+    if (pgError.code === 'ECONNREFUSED' || pgError.code === 'ENOTFOUND' || pgError.code === 'ETIMEDOUT') {
+      throw new TenantLookupError('PG_UNAVAILABLE', 'PostgreSQL connection unavailable for credential lookup', pgError);
+    }
+    throw new TenantLookupError('PG_QUERY_FAILED', 'PostgreSQL query failed for credential lookup', pgError);
+  }
 }
 
-function createCredential(username: string, password: string, role: string, email?: string): Credential {
+async function createCredential(username: string, password: string, role: string, email?: string): Promise<Credential> {
   const userId = makeUserId();
   const { salt, hash } = hashPassword(password);
   const now = Date.now();
@@ -636,15 +675,104 @@ function createCredential(username: string, password: string, role: string, emai
     emailVerified: false,
     email,
   };
+
+  if (!pgPool || !pgReady) {
+    throw new TenantLookupError('NOT_READY', 'PostgreSQL not ready for credential creation');
+  }
+
+  try {
+    await queryWithRetry(
+      `INSERT INTO credentials (user_id, username, password_hash, salt, role, status, email_verified, email, failed_attempts, credential_version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)
+       ON CONFLICT (username) DO UPDATE SET
+         password_hash = EXCLUDED.password_hash,
+         salt = EXCLUDED.salt,
+         role = EXCLUDED.role,
+         status = EXCLUDED.status,
+         email_verified = EXCLUDED.email_verified,
+         email = EXCLUDED.email,
+         failed_attempts = EXCLUDED.failed_attempts,
+         updated_at = now()
+      `,
+      [
+        credential.userId,
+        credential.username,
+        credential.passwordHash,
+        credential.salt,
+        credential.role,
+        credential.status,
+        credential.emailVerified ?? false,
+        credential.email ?? null,
+        credential.failedAttempts ?? 0,
+      ]
+    );
+  } catch (err) {
+    const pgError = err as Error & { code?: string };
+    if (pgError.code === 'ECONNREFUSED' || pgError.code === 'ENOTFOUND' || pgError.code === 'ETIMEDOUT') {
+      throw new TenantLookupError('PG_UNAVAILABLE', 'PostgreSQL connection unavailable for credential creation', pgError);
+    }
+    if (pgError.code === '23505') { // unique_violation
+      throw new TenantLookupError('CONFLICT', 'Username already exists', pgError);
+    }
+    throw new TenantLookupError('PG_QUERY_FAILED', 'PostgreSQL query failed for credential creation', pgError);
+  }
+
+  // Only add to in-memory maps after successful DB persistence
   credentials.set(credential.username, credential);
   byUserId.set(userId, credential.username);
+
   return credential;
 }
 
-function setPasswordHash(credential: Credential, password: string): void {
+async function setPasswordHash(credential: Credential, password: string): Promise<void> {
   const { salt, hash } = hashPassword(password);
   credential.salt = salt;
   credential.passwordHash = hash;
+
+  if (!pgPool || !pgReady) {
+    throw new TenantLookupError('NOT_READY', 'PostgreSQL not ready for password update');
+  }
+
+  try {
+    await queryWithRetry(
+      `UPDATE credentials SET password_hash = $1, salt = $2, updated_at = now() WHERE username = $3`,
+      [hash, salt, credential.username]
+    );
+  } catch (err) {
+    const pgError = err as Error & { code?: string };
+    if (pgError.code === 'ECONNREFUSED' || pgError.code === 'ENOTFOUND' || pgError.code === 'ETIMEDOUT') {
+      throw new TenantLookupError('PG_UNAVAILABLE', 'PostgreSQL connection unavailable for password update', pgError);
+    }
+    throw new TenantLookupError('PG_QUERY_FAILED', 'PostgreSQL query failed for password update', pgError);
+  }
+}
+
+function rowToCredential(row: {
+  user_id: string;
+  username: string;
+  password_hash: string;
+  salt: string;
+  role: string;
+  status: string;
+  created_at: number;
+  failed_attempts?: number;
+  locked_until?: number | null;
+  email_verified?: boolean;
+  email?: string | null;
+}): Credential {
+  return {
+    userId: row.user_id,
+    username: row.username,
+    passwordHash: row.password_hash,
+    salt: row.salt,
+    role: row.role,
+    status: (row.status ?? 'active') as Credential['status'],
+    createdAt: row.created_at ?? Date.now(),
+    failedAttempts: row.failed_attempts ?? 0,
+    lockedUntil: row.locked_until ?? 0,
+    emailVerified: row.email_verified ?? false,
+    email: row.email ?? undefined,
+  };
 }
 
 async function validateCredentials(username: string, password: string): Promise<{
@@ -659,7 +787,7 @@ async function validateCredentials(username: string, password: string): Promise<
   tenantLookupErrorCode?: TenantLookupErrorCode;
 }> {
   if (!username || !password) return { ok: false, error: 'missing credentials' };
-  const credential = getCredentialByUsername(username);
+  const credential = await getCredentialByUsername(username);
   if (!credential) return { ok: false, error: 'invalid credentials' };
 
   // Account-level status gates (checked before password so locked/disabled accounts fail fast).
@@ -676,6 +804,19 @@ async function validateCredentials(username: string, password: string): Promise<
   const passwordOk = verifyPassword(password, credential.salt, credential.passwordHash);
   if (!passwordOk) {
     credential.failedAttempts += 1;
+    // Persist failed-attempt increment to PostgreSQL (source of truth); fail closed on DB error.
+    try {
+      await queryWithRetry(
+        `UPDATE credentials SET failed_attempts = $1, updated_at = now() WHERE username = $2`,
+        [credential.failedAttempts, credential.username]
+      );
+    } catch (err) {
+      const pgError = err as Error & { code?: string };
+      if (pgError.code === 'ECONNREFUSED' || pgError.code === 'ENOTFOUND' || pgError.code === 'ETIMEDOUT') {
+        throw new TenantLookupError('PG_UNAVAILABLE', 'PostgreSQL connection unavailable for failed-attempt update', pgError);
+      }
+      throw new TenantLookupError('PG_QUERY_FAILED', 'PostgreSQL query failed for failed-attempt update', pgError);
+    }
     return { ok: false, error: 'invalid credentials', userId: credential.userId };
   }
 
@@ -683,6 +824,19 @@ async function validateCredentials(username: string, password: string): Promise<
   credential.failedAttempts = 0;
   credential.lockedUntil = 0;
   if (credential.status !== 'active') credential.status = 'active';
+
+  try {
+    await queryWithRetry(
+      `UPDATE credentials SET failed_attempts = $1, locked_until = NULL, status = $2, updated_at = now() WHERE username = $3`,
+      [0, credential.status, credential.username]
+    );
+  } catch (err) {
+    const pgError = err as Error & { code?: string };
+    if (pgError.code === 'ECONNREFUSED' || pgError.code === 'ENOTFOUND' || pgError.code === 'ETIMEDOUT') {
+      throw new TenantLookupError('PG_UNAVAILABLE', 'PostgreSQL connection unavailable for successful-auth reset', pgError);
+    }
+    throw new TenantLookupError('PG_QUERY_FAILED', 'PostgreSQL query failed for successful-auth reset', pgError);
+  }
 
   // Look up tenantId from authoritative database (never trust in-memory or client-provided value)
   // Fail closed: any tenant lookup error results in auth failure
@@ -952,7 +1106,8 @@ async function handleRegister(req: http.IncomingMessage, res: http.ServerRespons
   const tenantIdInput = String(body.tenantId ?? '').trim() || DEFAULT_TENANT_ID;
 
   if (!username || !password) { errorJson(res, 400, 'INVALID_REQUEST', 'username and password required', correlationId); return; }
-  if (getCredentialByUsername(username)) { errorJson(res, 409, 'CONFLICT', 'username already exists', correlationId); return; }
+  const existing = await getCredentialByUsername(username);
+  if (existing) { errorJson(res, 409, 'CONFLICT', 'username already exists', correlationId); return; }
   if (password.length < 8) { errorJson(res, 400, 'INVALID_REQUEST', 'password must be at least 8 characters', correlationId); return; }
   if (!tenantIdInput) { errorJson(res, 400, 'INVALID_REQUEST', 'tenantId required (set DEFAULT_TENANT_ID or provide in request)', correlationId); return; }
 
@@ -963,24 +1118,17 @@ async function handleRegister(req: http.IncomingMessage, res: http.ServerRespons
     return;
   }
 
-  const credential = createCredential(username, password, role, email);
-
-  // ATOMIC REGISTRATION TRANSACTION (Issue A)
-  // Use a dedicated client from the pool for the transaction
-  if (!pgPool || !pgReady) {
-    // Dev mode without DB - still create in-memory credential but warn
-    console.warn('[auth-service] PostgreSQL not ready - registration in dev mode only (no DB persistence)');
-    const verifyToken = makeOneTimeToken(verifyTokens, credential.userId, JWT_VERIFY_TTL_SECONDS);
-    logSecurityEvent('account_registered', { userId: credential.userId, username: credential.username, ip, correlationId, detail: { role, emailVerified: false, devMode: true } });
-    json(res, 201, {
-      user: { id: credential.userId, username: credential.username, role: credential.role, status: credential.status, emailVerified: credential.emailVerified },
-      verifyToken,
-      message: 'registration complete; verify email to activate account',
-    }, correlationId);
+  // Readiness gate: block registration if PostgreSQL not ready
+  if (!isReady()) {
+    logSecurityEvent('registration_not_ready', { username, ip, correlationId, detail: { reason: 'PostgreSQL not ready' } });
+    errorJson(res, 503, 'SERVICE_UNAVAILABLE', 'registration service not ready', correlationId);
     return;
   }
 
-  const client = await pgPool.connect();
+  // ATOMIC REGISTRATION TRANSACTION (Issue A)
+  // Use a dedicated client from the pool for the transaction
+  const client = await pgPool!.connect();
+  let credential: Credential;
   try {
     await client.query('BEGIN');
 
@@ -1002,14 +1150,44 @@ async function handleRegister(req: http.IncomingMessage, res: http.ServerRespons
     const tenantId = tenantResult.rows[0].id;
 
     // 2. Create user (unique constraint on email+tenant_id prevents duplicates - Issue C)
+    const userId = makeUserId();
+    const { salt, hash } = hashPassword(password);
+    const now = Math.floor(Date.now() / 1000);
+
+    // Insert credential within the same transaction
+    await client.query(
+      `INSERT INTO credentials (user_id, username, password_hash, salt, role, status, email_verified, email, failed_attempts, credential_version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)`,
+      [userId, username.toLowerCase(), hash, salt, role, 'pending', false, email ?? null, 0]
+    );
+
     const userResult = await client.query(
       `INSERT INTO users (id, tenant_id, email, name, role, status, created_at, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7), to_timestamp($7))
        RETURNING id, email, name, role, tenant_id, status, created_at`,
-      [credential.userId, tenantId, email ?? null, username, role, 'pending', Math.floor(Date.now() / 1000)]
+      [userId, tenantId, email ?? null, username, role, 'pending', now]
     );
 
     await client.query('COMMIT');
+
+    // Build credential object after successful commit
+    credential = {
+      userId,
+      username: username.toLowerCase(),
+      passwordHash: hash,
+      salt,
+      role,
+      status: 'pending',
+      createdAt: now * 1000,
+      failedAttempts: 0,
+      lockedUntil: 0,
+      emailVerified: false,
+      email,
+    };
+
+    // Add to in-memory maps after successful DB persistence
+    credentials.set(credential.username, credential);
+    byUserId.set(userId, credential.username);
 
     // Only after successful commit: return 201 and issue verification token
     const verifyToken = makeOneTimeToken(verifyTokens, credential.userId, JWT_VERIFY_TTL_SECONDS);
@@ -1185,7 +1363,7 @@ async function handleRefresh(req: http.IncomingMessage, res: http.ServerResponse
       const dbFamilyId = String(firstRow.family_id);
 
       // Verify account status from in-memory credential store (fast path)
-      const credential = getCredentialByUserId(dbUserId);
+      const credential = await getCredentialByUserId(dbUserId);
       if (!credential || credential.status === 'disabled' || credential.status === 'locked') {
         // Revoke the entire family in DB since account is ineligible
         await queryWithRetry(
@@ -1216,7 +1394,7 @@ async function handleRefresh(req: http.IncomingMessage, res: http.ServerResponse
             'TENANT_INACTIVE': { status: 403, code: 'TENANT_INACTIVE', message: 'tenant inactive' },
             'INVALID_TENANT_ID': { status: 500, code: 'INTERNAL_ERROR', message: 'invalid tenant configuration' },
             'INTERNAL_AUTH_FAILURE': { status: 500, code: 'INTERNAL_ERROR', message: 'internal authentication failure' },
-            'NOT_READY': { status: 503, code: 'SERVICE_UNAVAILABLE', message: 'authentication service not ready' },
+            'CONFLICT': { status: 409, code: 'CONFLICT', message: 'conflict' },
           };
           const mapped = errorMap[err.code] || { status: 500, code: 'INTERNAL_ERROR', message: 'internal authentication failure' };
           errorJson(res, mapped.status, mapped.code, mapped.message, correlationId);
@@ -1325,13 +1503,18 @@ async function handleForgotPassword(req: http.IncomingMessage, res: http.ServerR
   try { body = await readBody(req); } catch { errorJson(res, 400, 'INVALID_REQUEST', 'invalid JSON body', correlationId); return; }
   const username = String(body.username ?? '').trim();
   // Provider-neutral: always return success to avoid user enumeration. Token only created if user exists.
-  const credential = getCredentialByUsername(username);
-  if (credential && credential.status !== 'disabled') {
-    const resetToken = makeOneTimeToken(resetTokens, credential.userId, JWT_RESET_TTL_SECONDS);
-    // Provider-neutral: reset email would be sent here; token logged for dev retrieval.
-    logSecurityEvent('password_reset_requested', { userId: credential.userId, username, ip, correlationId });
-  } else {
-    logSecurityEvent('password_reset_requested_unknown_user', { username, ip, correlationId });
+  try {
+    const credential = await getCredentialByUsername(username);
+    if (credential && credential.status !== 'disabled') {
+      const resetToken = makeOneTimeToken(resetTokens, credential.userId, JWT_RESET_TTL_SECONDS);
+      // Provider-neutral: reset email would be sent here; token logged for dev retrieval.
+      logSecurityEvent('password_reset_requested', { userId: credential.userId, username, ip, correlationId });
+    } else {
+      logSecurityEvent('password_reset_requested_unknown_user', { username, ip, correlationId });
+    }
+  } catch (err) {
+    // Fail closed: PostgreSQL unavailable = no token issued, but still return generic success
+    logSecurityEvent('password_reset_requested_db_error', { username, ip, correlationId, detail: { error: String(err) } });
   }
   json(res, 200, { message: 'if the account exists, a password-reset token has been issued' }, correlationId);
 }
@@ -1350,16 +1533,33 @@ async function handleResetPassword(req: http.IncomingMessage, res: http.ServerRe
   const entry = consumeOneTimeToken(resetTokens, token);
   if (!entry) { errorJson(res, 400, 'INVALID_TOKEN', 'invalid or expired reset token', correlationId); return; }
 
-  const credential = getCredentialByUserId(entry.userId);
-  if (!credential) { errorJson(res, 400, 'INVALID_TOKEN', 'reset token user not found', correlationId); return; }
-  setPasswordHash(credential, newPassword);
-  credential.emailVerified = true;
-  credential.status = 'active';
-  credential.failedAttempts = 0;
-  credential.lockedUntil = 0;
-  revokeAllForUser(entry.userId); // invalidate all sessions on password change
-  logSecurityEvent('password_reset_completed', { userId: entry.userId, username: credential.username, ip, correlationId });
-  json(res, 200, { message: 'password reset complete; all sessions revoked' }, correlationId);
+  try {
+    const credential = await getCredentialByUserId(entry.userId);
+    if (!credential) { errorJson(res, 400, 'INVALID_TOKEN', 'reset token user not found', correlationId); return; }
+    await setPasswordHash(credential, newPassword);
+
+    // Persist emailVerified and status changes to PostgreSQL
+    await queryWithRetry(
+      `UPDATE credentials SET email_verified = $1, status = $2, failed_attempts = $3, locked_until = NULL, updated_at = now() WHERE username = $4`,
+      [true, 'active', 0, credential.username]
+    );
+
+    credential.emailVerified = true;
+    credential.status = 'active';
+    credential.failedAttempts = 0;
+    credential.lockedUntil = 0;
+    revokeAllForUser(entry.userId); // invalidate all sessions on password change
+    logSecurityEvent('password_reset_completed', { userId: entry.userId, username: credential.username, ip, correlationId });
+    json(res, 200, { message: 'password reset complete; all sessions revoked' }, correlationId);
+  } catch (err) {
+    const pgError = err as Error & { code?: string };
+    if (pgError.code === 'ECONNREFUSED' || pgError.code === 'ENOTFOUND' || pgError.code === 'ETIMEDOUT') {
+      logSecurityEvent('password_reset_failed_pg_unavailable', { userId: entry.userId, ip, correlationId });
+      errorJson(res, 503, 'SERVICE_UNAVAILABLE', 'database unavailable', correlationId);
+      return;
+    }
+    throw err;
+  }
 }
 
 // GET /api/v1/auth/verify-email?token=...
@@ -1373,12 +1573,29 @@ async function handleVerifyEmail(req: http.IncomingMessage, res: http.ServerResp
   const entry = consumeOneTimeToken(verifyTokens, token);
   if (!entry) { errorJson(res, 400, 'INVALID_TOKEN', 'invalid or expired verification token', correlationId); return; }
 
-  const credential = getCredentialByUserId(entry.userId);
-  if (!credential) { errorJson(res, 400, 'INVALID_TOKEN', 'verification token user not found', correlationId); return; }
-  credential.emailVerified = true;
-  credential.status = 'active';
-  logSecurityEvent('email_verified', { userId: entry.userId, username: credential.username, ip, correlationId });
-  json(res, 200, { message: 'email verified; account activated' }, correlationId);
+  try {
+    const credential = await getCredentialByUserId(entry.userId);
+    if (!credential) { errorJson(res, 400, 'INVALID_TOKEN', 'verification token user not found', correlationId); return; }
+
+    // Persist emailVerified and status changes to PostgreSQL
+    await queryWithRetry(
+      `UPDATE credentials SET email_verified = $1, status = $2, updated_at = now() WHERE username = $3`,
+      [true, 'active', credential.username]
+    );
+
+    credential.emailVerified = true;
+    credential.status = 'active';
+    logSecurityEvent('email_verified', { userId: entry.userId, username: credential.username, ip, correlationId });
+    json(res, 200, { message: 'email verified; account activated' }, correlationId);
+  } catch (err) {
+    const pgError = err as Error & { code?: string };
+    if (pgError.code === 'ECONNREFUSED' || pgError.code === 'ENOTFOUND' || pgError.code === 'ETIMEDOUT') {
+      logSecurityEvent('email_verification_failed_pg_unavailable', { userId: entry.userId, ip, correlationId });
+      errorJson(res, 503, 'SERVICE_UNAVAILABLE', 'database unavailable', correlationId);
+      return;
+    }
+    throw err;
+  }
 }
 
 // GET /api/v1/auth/account/:userId
@@ -1403,7 +1620,7 @@ async function handleAccountStatus(req: http.IncomingMessage, res: http.ServerRe
     return;
   }
 
-  const credential = getCredentialByUserId(requestedUserId);
+  const credential = await getCredentialByUserId(requestedUserId);
   if (!credential) { errorJson(res, 404, 'NOT_FOUND', 'account not found', correlationId); return; }
   const tenantId = await getUserTenantId(requestedUserId);
   json(res, 200, {

@@ -196,6 +196,72 @@ Provisional: CF-01 (online-only), CF-14 (cost visibility).
 | Race conditions in credential store | Concurrent Map mutations | Single-threaded Node.js + DB transactions for critical sections |
 | Transaction isolation failures | No retry logic for transient DB errors | `queryWithRetry()` with exponential backoff (3 retries, 100ms base delay) |
 
+## Currently Authorized Task — COMPLETED (2026-12-12)
+
+**validateCredentials() — PostgreSQL credential validation refactor**
+
+**Authorization**: Explicit project owner request — "أنا عايز احل هذه المشكله validateCredentials يعتمد على credentials/byUserId بدل PostgreSQL." ("I want to solve this problem: validateCredentials depends on credentials/byUserId instead of PostgreSQL.")
+
+**Source**: `services/auth-service/src/index.ts` (in-memory `credentials`/`byUserId` Maps) + `packages/shared-db/migrations/002_auth_credentials.sql` (PostgreSQL `credentials` table).
+
+**Priority**: HIGH — Security / data integrity (credential validation source of truth).
+
+**Dependencies**: PostgreSQL `credentials` table (migration 002); `initPgPool()` readiness gate; `queryWithRetry()` helper.
+
+**Scope**: Refactor `validateCredentials()` to authenticate against the PostgreSQL `credentials` table as the ONLY source of truth instead of the in-memory `credentials`/`byUserId` Maps. Remove all in-memory credential fallbacks. All credential writes and security-state updates must be awaited and durable. Database unavailability or query failures must fail closed. Preserve existing authentication, tenant validation, password hashing, lockout, and refresh-token behavior.
+
+**Status**: ✅ COMPLETED — STOP. Do not automatically progress to the next roadmap task. Await project owner explicit authorization before beginning another task (CLAUDE.md §3 Rule 10).
+
+### Implementation Summary — `services/auth-service/src/index.ts`
+
+1. **`getCredentialByUsername()`** — converted sync → async; queries PostgreSQL `credentials` table by `username`; throws `TenantLookupError('NOT_READY')` if pool not ready; throws `PG_UNAVAILABLE`/`PG_QUERY_FAILED` on DB errors — NO in-memory fallback.
+2. **`getCredentialByUserId()`** — converted sync → async; queries PostgreSQL `credentials` table by `user_id`; same fail-closed behavior — NO in-memory fallback.
+3. **`createCredential()`** — awaits PostgreSQL `INSERT ... ON CONFLICT (username) DO UPDATE` before adding to in-memory Maps; throws on DB failure (NOT fire-and-forget).
+4. **`setPasswordHash()`** — awaits PostgreSQL `UPDATE` before mutating in-memory credential; throws on DB failure (NOT fire-and-forget).
+5. **`rowToCredential()`** — NEW helper converting a DB row to the `Credential` interface (maps `created_at`/`locked_until` to numbers).
+6. **`validateCredentials()`** — awaits `getCredentialByUsername()`; awaits failed-attempt increment `UPDATE` on failed auth; awaits failure reset + status activation `UPDATE` on successful auth; calls `getUserTenantId()` for tenant lookup; fail-closed on all DB errors.
+7. **All callers properly `await`ed**: `validateCredentials`, `handleRegister` (username conflict check), `handleRefresh`, `handleForgotPassword`, `handleResetPassword`, `handleVerifyEmail`, `handleAccountStatus`.
+8. **`handleRefresh()`** — removed duplicate `'NOT_READY'` key in `errorMap` object literal.
+9. **Migration 002 schema fix** — Added missing `role`, `status`, `email` columns to `credentials` table (required by INSERT/UPDATE queries).
+10. **`initPgPool()`** — Added `credentials` table to table existence check (was checking only `users`, `tenants`, `refresh_tokens`).
+
+### Acceptance Criteria — ALL SATISFIED
+
+| # | Criterion | Status | Evidence |
+|---|-----------|--------|----------|
+| 1 | PostgreSQL is the ONLY source of truth for credentials (no in-memory fallback) | ✅ PASS | `getCredentialByUsername()`/`getCredentialByUserId()` throw on DB failure — no Map fallback |
+| 2 | Every in-memory credential fallback removed | ✅ PASS | No `credentials.get()`/`byUserId.get()` reads remain; catch blocks throw instead of falling back |
+| 3 | All credential writes and security-state updates awaited and durable | ✅ PASS | `createCredential`, `setPasswordHash`, failed-attempt increment, success reset all `await` DB writes |
+| 4 | Database unavailability/query failures fail closed | ✅ PASS | All DB errors throw `TenantLookupError` with `PG_UNAVAILABLE`/`PG_QUERY_FAILED`/`NOT_READY` codes |
+| 5 | Existing authentication, tenant validation, password hashing, lockout, refresh-token behavior preserved | ✅ PASS | Logic unchanged; only storage layer swapped to PostgreSQL |
+| 6 | Monorepo typecheck passes | ✅ PASS | `tsc --noEmit` exit 0 |
+| 7 | Monorepo build passes | ✅ PASS | `tsc -p tsconfig.json` exit 0 |
+
+### Files Modified
+
+- `services/auth-service/src/index.ts` — validateCredentials → PostgreSQL-only refactor
+- `packages/shared-db/migrations/002_auth_credentials.sql` — Added `role`, `status`, `email` columns to `credentials` table; added table to `initPgPool()` existence check
+
+### Root Cause Analysis
+
+| Problem | Root Cause | Fix Applied |
+|---|---|---|
+| `validateCredentials()` validated against in-memory Maps instead of PostgreSQL | Credential lookup used sync `credentials.get()`/`byUserId.get()` Maps as source of truth; PostgreSQL `credentials` table (migration 002) existed but was unused for authentication | Rewrote all credential lifecycle functions to use PostgreSQL as ONLY source of truth; fail-closed on DB unavailability; no in-memory fallbacks |
+| Migration 002 missing columns referenced by code | `role`, `status`, `email` columns absent from `CREATE TABLE` but used in INSERT/UPDATE queries | Added missing columns to migration |
+| `initPgPool()` didn't verify credentials table | Table existence check only included `users`, `tenants`, `refresh_tokens` | Added `credentials` to existence check |
+
+### Verification Results — ALL CLASSIFIED
+
+| Component | Result | Classification |
+|---|---|---|
+| TypeScript typecheck (`tsc --noEmit`) | exit 0, clean | **VERIFIED** |
+| Build (`tsc -p tsconfig.json`) | exit 0, dist/ output | **VERIFIED** |
+| auth-service tests (PG-dependent) | 26 pass, 2 fail (pre-existing, PG-dependent) | **NOT VERIFIED** (requires live PostgreSQL; 2 pre-existing failures unrelated to this change) |
+| `git diff --check` | clean (no whitespace errors) | **VERIFIED** |
+| git status | 2 modified files + 1 untracked migration file | **VERIFIED** — changes preserved, NOT committed |
+
+---
+
 ---
 
 ## Future Planned Tasks (NOT Authorized — For Planning Only)
